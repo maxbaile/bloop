@@ -6,26 +6,16 @@
  *  - Sleep & recovery of day D come from the main sleep that ENDS on D.
  *  - Strain, calories and zones of day D cover local midnight → midnight (or now).
  */
-import { baselineStatus, recoveryScore, rollingBaseline } from "./recovery";
-import { detectSleep } from "./sleep";
-import { calories, strain, zoneSeconds } from "./strain";
-import { max, mean, percentile, window } from "./stats";
-import { stressDay } from "./stress";
-import { detectWorkouts } from "./workouts";
-import type {
-  DayMetrics,
-  GravitySample,
-  HRSample,
-  Profile,
-  RRSample,
-  SleepSession,
-  Workout,
-} from "./types";
+import { baselineStatus, recoveryScore, rollingBaseline } from './recovery';
+import { detectSleep } from './sleep';
+import { calories, strain, zoneSeconds } from './strain';
+import { max, mean, percentile, window } from './stats';
+import { stressDay } from './stress';
+import { detectWorkouts } from './workouts';
+import type { DayMetrics, GravitySample, HRSample, Profile, RRSample, SkinSample, SleepSession, Workout } from './types';
+import { nightRespRate, nightSkinRaw } from './vitals';
 
-export type DayHistory = Pick<
-  DayMetrics,
-  "day" | "hrv" | "restingHr" | "strain" | "sleepNeed" | "sleepMinutes"
->;
+export type DayHistory = Pick<DayMetrics, 'day' | 'hrv' | 'restingHr' | 'strain' | 'sleepNeed' | 'sleepMinutes'>;
 
 export type DayInput = {
   day: string;
@@ -35,6 +25,8 @@ export type DayInput = {
   hr: HRSample[];
   rr: RRSample[];
   gravity: GravitySample[];
+  /** Raw skin temperature (optional: older data and some layouts have none). */
+  skin?: SkinSample[];
   profile: Profile;
   maxHr: number;
   /** Previous days, oldest first, NOT including `day`. */
@@ -49,19 +41,11 @@ export type DayResult = {
 
 const LOOKBACK = 12 * 3600;
 
-export function sleepNeedMinutes(
-  profile: Profile,
-  prev: DayHistory | undefined,
-  napMinutes: number,
-): number {
+export function sleepNeedMinutes(profile: Profile, prev: DayHistory | undefined, napMinutes: number): number {
   let need = profile.sleepNeedHours * 60;
-  if (prev?.strain != null && prev.strain > 10)
-    need += Math.min(45, (prev.strain - 10) * 5);
+  if (prev?.strain != null && prev.strain > 10) need += Math.min(45, (prev.strain - 10) * 5);
   if (prev?.sleepNeed != null && prev.sleepMinutes != null) {
-    need += Math.min(
-      60,
-      Math.max(0, 0.3 * (prev.sleepNeed - prev.sleepMinutes)),
-    );
+    need += Math.min(60, Math.max(0, 0.3 * (prev.sleepNeed - prev.sleepMinutes)));
   }
   return Math.round(need - Math.min(napMinutes, 60) * 0.5);
 }
@@ -81,32 +65,23 @@ export function analyzeDay(input: DayInput): DayResult {
   ).filter((s) => s.end >= dayStart && s.end < until - 120);
 
   const nights = sessions.filter((s) => !s.isNap);
-  const main = nights.reduce<SleepSession | null>(
-    (b, s) => (!b || s.asleep > b.asleep ? s : b),
-    null,
-  );
+  const main = nights.reduce<SleepSession | null>((b, s) => (!b || s.asleep > b.asleep ? s : b), null);
   const sleeps = sessions.map((s) => (s === main ? s : { ...s, isNap: true }));
-  const napMinutes = sleeps
-    .filter((s) => s.isNap)
-    .reduce((m, s) => m + s.asleep, 0);
+  const napMinutes = sleeps.filter((s) => s.isNap).reduce((m, s) => m + s.asleep, 0);
 
   const prev = history[history.length - 1];
   const sleepNeed = main ? sleepNeedMinutes(profile, prev, napMinutes) : null;
-  const sleepPerformance =
-    main && sleepNeed
-      ? Math.min(1, (main.asleep + napMinutes) / sleepNeed)
-      : null;
+  const sleepPerformance = main && sleepNeed ? Math.min(1, (main.asleep + napMinutes) / sleepNeed) : null;
 
   const hrvBaseline = rollingBaseline(
     history.map((h) => h.hrv),
-    "hrv",
+    'hrv',
   );
   const rhrBaseline = rollingBaseline(
     history.map((h) => h.restingHr),
-    "rhr",
+    'rhr',
   );
-  const nightsOfData =
-    history.filter((h) => h.hrv !== null).length + (main?.hrv != null ? 1 : 0);
+  const nightsOfData = history.filter((h) => h.hrv !== null).length + (main?.hrv != null ? 1 : 0);
 
   const hrv = main?.hrv ?? null;
   const restingHr = main?.restingHr ?? null;
@@ -122,32 +97,26 @@ export function analyzeDay(input: DayInput): DayResult {
   const dayHr = window(input.hr, dayStart, until);
   const bpm = dayHr.map((s) => s.bpm);
   const rhrForLoad =
-    restingHr ??
-    (rhrBaseline ? Math.round(rhrBaseline.mean) : null) ??
-    Math.round(percentile(bpm, 5) ?? 60);
-  const dayStrain =
-    dayHr.length > 0
-      ? Math.round(strain(dayHr, rhrForLoad, maxHr) * 10) / 10
-      : null;
+    restingHr ?? (rhrBaseline ? Math.round(rhrBaseline.mean) : null) ?? Math.round(percentile(bpm, 5) ?? 60);
+  const dayStrain = dayHr.length > 0 ? Math.round(strain(dayHr, rhrForLoad, maxHr) * 10) / 10 : null;
 
   const metrics: DayMetrics = {
     day,
     recovery,
     strain: dayStrain,
-    sleepPerformance:
-      sleepPerformance === null ? null : Math.round(sleepPerformance * 100),
+    sleepPerformance: sleepPerformance === null ? null : Math.round(sleepPerformance * 100),
     sleepNeed,
     sleepMinutes: main ? Math.round(main.asleep + napMinutes) : null,
     hrv,
     restingHr,
-    calories: Math.round(
-      calories(dayHr, profile, rhrForLoad, maxHr, until - dayStart),
-    ),
+    calories: Math.round(calories(dayHr, profile, rhrForLoad, maxHr, until - dayStart)),
     avgHr: bpm.length ? Math.round(mean(bpm)!) : null,
     maxHr: max(bpm),
     zones: zoneSeconds(dayHr, maxHr),
     baselineStatus: baselineStatus(hrvBaseline?.n ?? 0),
     nightsOfData,
+    respRate: main ? nightRespRate(window(input.rr, main.start, main.end), main.start, main.end) : null,
+    skinRaw: main && input.skin ? nightSkinRaw(input.skin, main.start, main.end) : null,
     // Stress needs a resting reference from at least one night; without one it would be noise.
     stress:
       dayHr.length && (rhrBaseline || restingHr !== null)

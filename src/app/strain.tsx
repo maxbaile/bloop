@@ -6,19 +6,12 @@ import { Ring } from '@/components/ring';
 import { Body, Label, Num } from '@/components/text';
 import { Card, Icon, Screen, Section, StatRow } from '@/components/ui';
 import { useDay } from '@/hooks/use-day';
-import { recoveryBand } from '@/lib/analytics/recovery';
+import { strainTarget } from '@/lib/analytics/recovery';
 import { clock, dayBounds, dayTitle, todayKey, weekdayLetter } from '@/lib/dates';
 import { C, recoveryColor, S } from '@/theme';
 
 const ZONE_COLORS = ['#5B6B78', '#3FA7FF', '#1F8FFF', '#FF9F1C', '#FF3B4E'];
 const ZONE_LABELS = ['Zone 1 · 50–60 %', 'Zone 2 · 60–70 %', 'Zone 3 · 70–80 %', 'Zone 4 · 80–90 %', 'Zone 5 · 90–100 %'];
-
-/** Suggested day strain range from the morning's recovery. */
-function target(recovery: number | null): [number, number] | null {
-  if (recovery === null) return null;
-  const band = recoveryBand(recovery);
-  return band === 'green' ? [14, 18] : band === 'yellow' ? [10, 14] : [4, 10];
-}
 
 const mins = (s: number) => (s >= 3600 ? `${Math.floor(s / 3600)} h ${String(Math.round((s % 3600) / 60)).padStart(2, '0')}` : `${Math.round(s / 60)} min`);
 
@@ -28,7 +21,7 @@ export default function StrainScreen() {
   const { width } = useWindowDimensions();
   const m = data?.metrics ?? null;
   const strain = m?.strain ?? null;
-  const t = target(m?.recovery ?? null);
+  const t = strainTarget(m?.recovery ?? null);
   const [from, to] = dayBounds(day);
   const chartW = width - S.lg * 4;
   const zoneTotal = (m?.zones ?? []).reduce((a, b) => a + b, 0);

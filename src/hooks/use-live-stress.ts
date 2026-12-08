@@ -1,0 +1,29 @@
+import { useDay } from '@/hooks/use-day';
+import { stressNow } from '@/components/stress';
+import { stressValue } from '@/lib/analytics/stress';
+import { effectiveMaxHr } from '@/lib/analytics/strain';
+import { todayKey } from '@/lib/dates';
+import { useApp } from '@/lib/store';
+
+/**
+ * Instant stress from live HR and HRV against the user's resting baseline (30-day means, else
+ * last night). Null without a baseline, without live data, or during effort (stress excludes
+ * exercise). Demo mode replays the simulated day.
+ */
+export function useLiveStress(): { value: number | null; hr: number | null; effort: boolean; baseline: boolean } {
+  const mode = useApp((s) => s.mode);
+  const hr = useApp((s) => s.hr);
+  const liveHrv = useApp((s) => s.liveHrv);
+  const profile = useApp((s) => s.profile);
+  const { data } = useDay(todayKey());
+  const rhr = data?.avg30.restingHr ?? data?.metrics?.restingHr ?? null;
+  const hrvBase = data?.avg30.hrv ?? data?.metrics?.hrv ?? null;
+
+  if (mode === 'demo') {
+    return { value: stressNow(data?.metrics?.stress, todayKey()), hr: 64, effort: false, baseline: true };
+  }
+  const maxHr = effectiveMaxHr(profile);
+  const effort = hr !== null && rhr !== null && hr >= rhr + 0.5 * (maxHr - rhr);
+  const value = hr !== null && rhr !== null && !effort ? stressValue(hr, liveHrv, rhr, hrvBase) : null;
+  return { value, hr, effort, baseline: rhr !== null };
+}

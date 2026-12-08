@@ -7,6 +7,7 @@
  * only AFTER the chunk's decoded rows are durably written. Any failure before the ack leaves the
  * data on the strap, to be re-sent next time.
  */
+import { SKIN_WORN_MAX, SKIN_WORN_MIN } from '@/lib/analytics/vitals';
 import type { StreamBatch } from '@/lib/db/database';
 import { EventNum, MetaType, type Parsed } from '@/lib/protocol/parse';
 
@@ -102,7 +103,7 @@ export function fixTs(ts: number, skew: number | null): number | null {
 }
 
 export function toBatch(frames: Parsed[], skew: number | null = null): StreamBatch {
-  const b: Required<StreamBatch> = { hr: [], rr: [], gravity: [], battery: [], events: [] };
+  const b: Required<StreamBatch> = { hr: [], rr: [], gravity: [], skin: [], battery: [], events: [] };
   for (const p of frames) {
     if (p.kind === 'historical') {
       const ts = fixTs(p.unix, skew);
@@ -110,6 +111,8 @@ export function toBatch(frames: Parsed[], skew: number | null = null): StreamBat
       if (p.hr > 0) b.hr.push({ ts, bpm: p.hr });
       for (const ms of p.rr) b.rr.push({ ts, ms });
       if (p.gravity) b.gravity.push({ ts, x: p.gravity[0], y: p.gravity[1], z: p.gravity[2] });
+      // Raw skin temperature, kept only inside the plausible worn band (see vitals.ts).
+      if (p.raw && p.raw.skinTemp >= SKIN_WORN_MIN && p.raw.skinTemp <= SKIN_WORN_MAX) b.skin.push({ ts, raw: p.raw.skinTemp });
     } else if (p.kind === 'event') {
       const ts = fixTs(p.ts, skew);
       if (ts === null) continue;

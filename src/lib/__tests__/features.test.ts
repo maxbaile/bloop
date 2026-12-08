@@ -5,7 +5,9 @@ import { DEFAULT_ALARM, goodMomentToWake, nextWake } from '@/lib/alarm';
 import { journalImpacts, type JournalAnswer } from '@/lib/analytics/journal';
 import { ACTIVITY, NO_DATA, stressDay, stressLevel, stressValue } from '@/lib/analytics/stress';
 import type { HRSample } from '@/lib/analytics/types';
+import { activityMessage, bedtimeFor, bedtimeMessage, morningMessage } from '@/lib/notifications/messages';
 import { setAlarmPayload } from '@/lib/protocol/commands';
+import { nightRespRate, nightSkinRaw, vitalStatus, windowRespRate } from '@/lib/analytics/vitals';
 
 describe('stress', () => {
   test('resting values give ~0, elevated HR and low HRV give high', () => {
@@ -72,5 +74,81 @@ describe('smart alarm', () => {
     const rising = night.map((s) => (s.ts > now - 180 ? { ...s, bpm: 60 } : s));
     expect(goodMomentToWake(rising, now)).toBe(true);
     expect(goodMomentToWake(rising.slice(-100), now)).toBe(false); // too little data
+  });
+});
+
+describe('notifications', () => {
+  const base = {
+    day: '2026-12-09', strain: 3, sleepNeed: 470, hrv: 61, restingHr: 52, calories: 900, avgHr: 70, maxHr: 120,
+    zones: [0, 0, 0, 0, 0], baselineStatus: 'trusted' as const, nightsOfData: 10,
+  };
+
+  test('morning: recovery, sleep, HRV and strain target', () => {
+    const m = morningMessage({ ...base, recovery: 74, sleepPerformance: 92, sleepMinutes: 432 });
+    expect(m!.title).toBe('Recovery 74 % · verte');
+    expect(m!.body).toContain('VFC 61 ms');
+    expect(m!.body).toContain('objectif de Strain 14–18');
+    expect(m!.url).toBe('/recovery');
+  });
+
+  test('morning while calibrating, and nothing without a night', () => {
+    const m = morningMessage({ ...base, recovery: null, sleepPerformance: 88, sleepMinutes: 420, nightsOfData: 1 });
+    expect(m!.body).toContain('dans 3 nuits');
+    expect(morningMessage({ ...base, recovery: null, sleepPerformance: null, sleepMinutes: null })).toBeNull();
+  });
+
+  test('bedtime = wake − need − 15 min latency', () => {
+    const wake = new Date(2026, 11, 9, 7, 0).getTime() / 1000;
+    expect(new Date(bedtimeFor(wake, 480) * 1000)).toEqual(new Date(2026, 11, 8, 22, 45));
+    expect(bedtimeMessage(wake, 480).body).toContain('22:45');
+  });
+
+  test('activity summary', () => {
+    const start = new Date(2026, 11, 9, 18, 7).getTime() / 1000;
+    const msg = activityMessage({ start, end: start + 600, avgHr: 125, maxHr: 150, strain: 2.1, calories: 90, zones: [] });
+    expect(msg.body).toBe('18:07 – 18:17 · 10 min · Strain 2.1 · 125 bpm de moyenne');
+  });
+});
+
+describe('health monitor', () => {
+  // Deterministic R-R with breathing at `br`/min (respiratory sinus arrhythmia) plus jitter.
+  const tachogram = (br: number, seconds: number, jitter = 15) => {
+    const out: { ts: number; ms: number }[] = [];
+    let t = 0;
+    let k = 0;
+    while (t < seconds) {
+      const ms = 1000 + 40 * Math.sin(2 * Math.PI * (br / 60) * t) + jitter * Math.sin(k++ * 2.399);
+      t += ms / 1000;
+      out.push({ ts: Math.floor(t), ms });
+    }
+    return out;
+  };
+
+  test('respiratory rate from heart rhythm', () => {
+    for (const br of [9, 12, 15, 20]) {
+      expect(Math.abs(windowRespRate(tachogram(br, 120).map((b) => b.ms))! - br)).toBeLessThan(0.8);
+    }
+    expect(nightRespRate(tachogram(14, 1800), 0, 1800)).toBeCloseTo(14, 0);
+    let seed = 7;
+    const noise = Array.from({ length: 120 }, () => {
+      seed = (seed * 16807) % 2147483647;
+      return 1000 + ((seed / 2147483647) - 0.5) * 80;
+    });
+    expect(windowRespRate(noise)).toBeNull();
+  });
+
+  test('skin: worn band only, median', () => {
+    const skin = [500, 830, 828, 2047, 832].flatMap((raw, i) => Array.from({ length: 30 }, (_, j) => ({ ts: i * 30 + j, raw })));
+    expect(nightSkinRaw(skin, 0, 150)).toBe(830);
+  });
+
+  test('personal ranges, calibration and skin deviation', () => {
+    expect(vitalStatus('restingHr', 52, [50, 51]).range).toBeNull();
+    const rhr = vitalStatus('restingHr', 60, [50, 51, 52, 50, 51, 52]);
+    expect(rhr.inRange).toBe(false);
+    expect(vitalStatus('restingHr', 52, [50, 51, 52, 50, 51, 52]).inRange).toBe(true);
+    const skin = vitalStatus('skinTemp', 846, [826, 826, 826, 826, 826]);
+    expect(skin.value).toBe(1); // +20 raw × 0.05 °C
+    expect(skin.inRange).toBe(false);
   });
 });

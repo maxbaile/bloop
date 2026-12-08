@@ -73,7 +73,12 @@ export async function seedDemo(db: DB, profile: Profile, onProgress?: (done: num
     // day's afternoon, so keep a two-chunk sliding window (memory stays small on device).
     const cur = simulate([d], Math.min(now, plan[i + 1]?.bedtime ?? now), 1000 + i);
     const streams = prev
-      ? { hr: [...prev.hr, ...cur.hr], rr: [...prev.rr, ...cur.rr], gravity: [...prev.gravity, ...cur.gravity] }
+      ? {
+          hr: [...prev.hr, ...cur.hr],
+          rr: [...prev.rr, ...cur.rr],
+          gravity: [...prev.gravity, ...cur.gravity],
+          skin: [...prev.skin, ...cur.skin],
+        }
       : cur;
     prev = cur;
     const { metrics, sleeps, workouts } = analyzeDay({

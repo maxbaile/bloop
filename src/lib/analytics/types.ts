@@ -4,6 +4,8 @@ import type { StressDay } from './stress';
 export type HRSample = { ts: number; bpm: number };
 export type RRSample = { ts: number; ms: number };
 export type GravitySample = { ts: number; x: number; y: number; z: number };
+/** Raw WHOOP 4.0 skin-temperature register (not °C, see vitals.ts). */
+export type SkinSample = { ts: number; raw: number };
 
 export type Sex = 'male' | 'female';
 
@@ -83,6 +85,10 @@ export type DayMetrics = {
   zones: number[];
   baselineStatus: BaselineStatus;
   nightsOfData: number;
+  /** Night respiratory rate, breaths/min (from heart rhythm). */
+  respRate?: number | null;
+  /** Night median of the raw skin-temperature register; only its change vs baseline is meaningful. */
+  skinRaw?: number | null;
   /** Stress over the day in 5-min buckets (absent on rows computed before stress existed). */
   stress?: StressDay | null;
 };

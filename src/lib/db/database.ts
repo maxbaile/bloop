@@ -4,11 +4,11 @@
  */
 import * as SQLite from 'expo-sqlite';
 
-import type { DayMetrics, GravitySample, HRSample, RRSample, SleepSession, Workout } from '@/lib/analytics/types';
+import type { DayMetrics, GravitySample, HRSample, RRSample, SkinSample, SleepSession, Workout } from '@/lib/analytics/types';
 
 export type DB = SQLite.SQLiteDatabase;
 
-const SCHEMA_VERSION = 2;
+const SCHEMA_VERSION = 3;
 
 const MIGRATION_1 = `
 PRAGMA journal_mode = WAL;
@@ -29,7 +29,11 @@ const MIGRATION_2 = `
 CREATE TABLE IF NOT EXISTS journal (day TEXT NOT NULL, key TEXT NOT NULL, value INTEGER NOT NULL, PRIMARY KEY (day, key)) WITHOUT ROWID;
 `;
 
-const MIGRATIONS = [MIGRATION_1, MIGRATION_2];
+const MIGRATION_3 = `
+CREATE TABLE IF NOT EXISTS skin (ts INTEGER PRIMARY KEY NOT NULL, raw INTEGER NOT NULL) WITHOUT ROWID;
+`;
+
+const MIGRATIONS = [MIGRATION_1, MIGRATION_2, MIGRATION_3];
 
 const cache = new Map<string, Promise<DB>>();
 
@@ -65,6 +69,7 @@ export type StreamBatch = {
   hr?: HRSample[];
   rr?: RRSample[];
   gravity?: GravitySample[];
+  skin?: SkinSample[];
   battery?: { ts: number; pct?: number; mv?: number; charging?: boolean }[];
   events?: { ts: number; kind: number }[];
 };
@@ -74,6 +79,7 @@ export async function insertStreams(db: DB, b: StreamBatch) {
     await bulkInsert(db, 'hr', ['ts', 'bpm'], (b.hr ?? []).map((s) => [s.ts, s.bpm]));
     await bulkInsert(db, 'rr', ['ts', 'ms'], (b.rr ?? []).map((s) => [s.ts, s.ms]));
     await bulkInsert(db, 'gravity', ['ts', 'x', 'y', 'z'], (b.gravity ?? []).map((s) => [s.ts, s.x, s.y, s.z]));
+    await bulkInsert(db, 'skin', ['ts', 'raw'], (b.skin ?? []).map((s) => [s.ts, s.raw]));
     await bulkInsert(
       db,
       'battery',
@@ -85,12 +91,13 @@ export async function insertStreams(db: DB, b: StreamBatch) {
 }
 
 export async function loadStreams(db: DB, from: number, to: number) {
-  const [hr, rr, gravity] = await Promise.all([
+  const [hr, rr, gravity, skin] = await Promise.all([
     db.getAllAsync<HRSample>('SELECT ts, bpm FROM hr WHERE ts >= ? AND ts < ? ORDER BY ts', from, to),
     db.getAllAsync<RRSample>('SELECT ts, ms FROM rr WHERE ts >= ? AND ts < ? ORDER BY ts', from, to),
     db.getAllAsync<GravitySample>('SELECT ts, x, y, z FROM gravity WHERE ts >= ? AND ts < ? ORDER BY ts', from, to),
+    db.getAllAsync<SkinSample>('SELECT ts, raw FROM skin WHERE ts >= ? AND ts < ? ORDER BY ts', from, to),
   ]);
-  return { hr, rr, gravity };
+  return { hr, rr, gravity, skin };
 }
 
 export async function hrRange(db: DB, from: number, to: number): Promise<HRSample[]> {
@@ -163,7 +170,7 @@ export async function kvSet(db: DB, key: string, value: unknown) {
 
 export async function wipe(db: DB) {
   await db.execAsync(
-    'DELETE FROM hr; DELETE FROM rr; DELETE FROM gravity; DELETE FROM battery; DELETE FROM event; DELETE FROM day_metric; DELETE FROM sleep_session; DELETE FROM workout; DELETE FROM journal;',
+    'DELETE FROM hr; DELETE FROM rr; DELETE FROM gravity; DELETE FROM battery; DELETE FROM event; DELETE FROM day_metric; DELETE FROM sleep_session; DELETE FROM workout; DELETE FROM journal; DELETE FROM skin;',
   );
 }
 

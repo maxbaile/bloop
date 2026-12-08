@@ -52,6 +52,9 @@ Flux : bracelet → `WhoopBle` (octets base64) → `Reassembler` → `parseFrame
 | Strain | TRIMP d'Edwards sur %FC de réserve (+ activité légère), échelle log 0–21 |
 | Calories | Keytel (2005) à l'effort, Mifflin–St Jeor au repos |
 | Stress (0–3) | Par tranche de 5 min : FC vs FC de repos (+12 bpm ≈ 1) et VFC vs ta base (log₂, moitié ≈ 1,5), hors mouvement et effort (> 50 % FC de réserve). Nécessite au moins une nuit |
+| Respiration | Arythmie sinusale : fréquence dominante du tachogramme R-R (0,1–0,45 Hz) par fenêtre de 2 min de sommeil, médiane de la nuit |
+| Température cutanée | Registre brut du 4.0 (décalage propre à chaque bracelet) : seul l'écart à ta base compte, 0,05 °C par unité (provisoire) |
+| Moniteur de santé | FC repos, VFC, respiration, température vs tes 30 nuits : norme = moyenne ± max(1,5 σ, plancher), après 4 nuits. SpO₂ non affichée : pas de conversion connue |
 | Journal | Écart moyen de Recovery entre jours « oui » et « non » pour chaque comportement, dès 3 réponses de chaque côté |
 
 ## Réveil intelligent

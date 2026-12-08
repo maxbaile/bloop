@@ -51,3 +51,10 @@ export function recoveryScore(input: {
 export type RecoveryBand = 'red' | 'yellow' | 'green';
 export const recoveryBand = (score: number): RecoveryBand =>
   score >= 67 ? 'green' : score >= 34 ? 'yellow' : 'red';
+
+/** Suggested day strain range from the morning's recovery. */
+export function strainTarget(recovery: number | null): [number, number] | null {
+  if (recovery === null) return null;
+  const band = recoveryBand(recovery);
+  return band === 'green' ? [14, 18] : band === 'yellow' ? [10, 14] : [4, 10];
+}

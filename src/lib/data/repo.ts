@@ -4,6 +4,8 @@
  */
 import type { Profile } from '@/lib/analytics/types';
 import { DEFAULT_ALARM, type AlarmSettings } from '@/lib/alarm';
+import { afterRecompute, refreshScheduled } from '@/lib/notifications';
+import { DEFAULT_NOTIF, type NotifSettings } from '@/lib/notifications/messages';
 import { addDays, dayKeyOfTs, todayKey } from '@/lib/dates';
 import { kvGet, kvSet, oldestHrTs, openDb, type DB } from '@/lib/db/database';
 import { seedDemo } from '@/lib/demo/seed';
@@ -24,20 +26,23 @@ type Settings = {
   lastSync: number | null;
   alarm: AlarmSettings;
   alarmArmed: number | null;
+  notif: NotifSettings;
 };
 
 export async function loadSettings(): Promise<Partial<Settings>> {
   const db = await settingsDb();
-  const [mode, profile, device, lastSync, alarm, alarmArmed] = await Promise.all([
+  const [mode, profile, device, lastSync, alarm, alarmArmed, notif] = await Promise.all([
     kvGet<Mode>(db, 'mode'),
     kvGet<Profile>(db, 'profile'),
     kvGet<Settings['device']>(db, 'device'),
     kvGet<number>(db, 'lastSync'),
     kvGet<AlarmSettings>(db, 'alarm'),
     kvGet<number>(db, 'alarmArmed'),
+    kvGet<NotifSettings>(db, 'notif'),
   ]);
   return {
     alarm: { ...DEFAULT_ALARM, ...alarm },
+    notif: { ...DEFAULT_NOTIF, ...notif },
     alarmArmed,
     ...(mode ? { mode } : {}),
     ...(profile ? { profile: { ...getState().profile, ...profile } } : {}),
@@ -50,10 +55,22 @@ export async function saveSetting<K extends keyof Settings>(key: K, value: Setti
   await kvSet(await settingsDb(), key, value);
 }
 
-/** Bump when the demo gains data (2: stress + journal). */
-const DEMO_SEED_VERSION = 2;
+/** Bump when the demo gains data (2: stress + journal, 3: night vitals). */
+const DEMO_SEED_VERSION = 3;
 
 let recomputing: Promise<void> | null = null;
+
+/** Bump when the engine gains a metric that past days should get (2: night vitals). */
+const ANALYTICS_VERSION = 2;
+
+/** Recompute the last 30 days once after an engine upgrade, else from `fallbackDay`. */
+export async function recomputeAfterUpgrade(fallbackDay: string) {
+  const db = await openDb('bloop.db');
+  const v = (await kvGet<number>(db, 'analyticsVersion')) ?? 1;
+  if (v >= ANALYTICS_VERSION) return recompute(fallbackDay);
+  await recompute(addDays(todayKey(), -30));
+  await kvSet(db, 'analyticsVersion', ANALYTICS_VERSION);
+}
 
 /** Recompute [fromDay, today] on the strap DB, serialized so overlapping triggers queue up. */
 export async function recompute(fromDay?: string) {
@@ -74,6 +91,7 @@ export async function recompute(fromDay?: string) {
     );
     log(`Analyse ${from} → aujourd'hui en ${Date.now() - t0} ms`);
     bumpData();
+    await afterRecompute().catch((e) => log(`Notifications : ${(e as Error).message}`));
   };
   const prev = recomputing ?? Promise.resolve();
   const next = prev.then(run, run);
@@ -101,6 +119,7 @@ export async function setMode(mode: Mode) {
   await saveSetting('mode', mode);
   if (mode === 'demo') await ensureDemoSeeded();
   bumpData();
+  await refreshScheduled().catch(() => undefined);
 }
 
 export async function updateProfile(profile: Profile) {

@@ -20,6 +20,7 @@ import type { HRSample, RRSample } from '@/lib/analytics/types';
 import { clock as clockText, dayKeyOfTs } from '@/lib/dates';
 import { insertStreams, kvGet, kvSet, openDb } from '@/lib/db/database';
 import { recompute, saveSetting } from '@/lib/data/repo';
+import { onStrapConnected, onStrapDisconnected } from '@/lib/notifications';
 import { fromBase64, toBase64 } from '@/lib/protocol/bytes';
 import {
   Cmd,
@@ -248,6 +249,7 @@ class StrapClient {
   private async onReady() {
     log('Strap prêt, appairage…');
     setState({ conn: 'connected', pairingLost: false });
+    onStrapConnected();
     this.lastDataAt = Date.now();
     try {
       // THE BOND: one confirmed write. iOS pairs (just-works) as it is acknowledged.
@@ -308,6 +310,7 @@ class StrapClient {
     if (!(pairingLost && getState().pairingLost)) log(`Déconnecté${error ? ` (${error})` : ''}`);
     this.flushLive();
     this.reset();
+    if (!this.intentional) onStrapDisconnected();
     setState({ conn: 'idle', bonded: false, hr: null, pairingLost });
     // iOS keeps a pending connect alive: re-issue it so we reconnect whenever the strap is back.
     // A stale bond only clears once the user forgets the device in Settings: retry slowly.

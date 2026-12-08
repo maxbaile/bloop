@@ -106,7 +106,10 @@ export default function More() {
             onPress={() => router.push('/alarm')}
           />
           <Row icon="book.closed.fill" title="Journal" onPress={() => router.push('/journal')} />
-          <Row icon="bolt.heart.fill" title="Stress" onPress={() => router.push('/stress')} last />
+          <Row icon="cross.case.fill" title="Moniteur de santé" onPress={() => router.push('/health')} />
+          <Row icon="bolt.heart.fill" title="Moniteur de stress" onPress={() => router.push('/stress')} />
+          <Row icon="wind" title="Respiration guidée" onPress={() => router.push('/breathe')} />
+          <Row icon="bell.fill" title="Notifications" onPress={() => router.push('/notifications')} last />
         </Card>
       </Section>
 

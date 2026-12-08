@@ -9,6 +9,7 @@ import { STRESS_COLOR, STRESS_LABEL, StressChart, stressNow } from '@/components
 import { Body, Label, Num } from '@/components/text';
 import { Card, Empty, Icon, Pill, Screen, Section, StatRow } from '@/components/ui';
 import { useDay } from '@/hooks/use-day';
+import { useHealth } from '@/hooks/use-health';
 import { formatAlarm } from '@/lib/alarm';
 import { JOURNAL_QUESTIONS } from '@/lib/analytics/journal';
 import { stressLevel } from '@/lib/analytics/stress';
@@ -40,7 +41,7 @@ export default function Home() {
   });
 
   const dial = Math.min(118, (width - S.lg * 2 - S.lg * 2) / 3);
-  const open = (path: '/sleep' | '/recovery' | '/strain' | '/stress' | '/journal') =>
+  const open = (path: '/sleep' | '/recovery' | '/strain' | '/stress' | '/journal' | '/health') =>
     router.push({ pathname: path, params: { day } });
 
   const usual = (v: number | null | undefined, avg: number | undefined, fmt: (x: number) => string) =>
@@ -96,6 +97,8 @@ export default function Home() {
       {isToday && <StrapStatus />}
 
       <StressCard day={day} stress={m?.stress} width={width} onPress={() => open('/stress')} />
+
+      <HealthCard day={day} onPress={() => open('/health')} />
 
       <View style={{ flexDirection: 'row', gap: S.md }}>
         <MiniCard
@@ -410,5 +413,31 @@ function AlarmCard() {
       sub={alarm.enabled ? (alarm.window ? `fenêtre ${alarm.window} min` : 'heure exacte') : 'réveil intelligent'}
       onPress={() => router.push('/alarm')}
     />
+  );
+}
+
+function HealthCard({ day, onPress }: { day: string; onPress: () => void }) {
+  const h = useHealth(day);
+  const out = h ? h.measured - h.inRange : 0;
+  const color = !h || h.measured === 0 ? C.text3 : out === 0 ? C.green : out === 1 ? C.yellow : C.red;
+  return (
+    <Card onPress={onPress} style={{ flexDirection: 'row', alignItems: 'center', gap: S.md }}>
+      <Icon name="cross.case.fill" color={color} />
+      <View style={{ flex: 1, gap: 2 }}>
+        <Label size={12} color={C.text2}>
+          Moniteur de santé
+        </Label>
+        <Body size={14} color={h?.measured ? C.text : C.text2}>
+          {!h || !h.hasNight
+            ? 'Après ta prochaine nuit'
+            : h.measured === 0
+              ? 'Calibrage : ta norme arrive après 4 nuits'
+              : out === 0
+                ? `${h.inRange}/${h.measured} dans ta norme`
+                : `${out} mesure${out > 1 ? 's' : ''} hors norme · ${h.inRange}/${h.measured}`}
+        </Body>
+      </View>
+      <Icon name="chevron.right" size={12} color={C.text3} />
+    </Card>
   );
 }

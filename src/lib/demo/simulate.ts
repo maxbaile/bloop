@@ -4,7 +4,7 @@
  *
  * Used for the demo mode (so the demo runs through the REAL analytics pipeline) and in tests.
  */
-import type { GravitySample, HRSample, RRSample, Stage } from '@/lib/analytics/types';
+import type { GravitySample, HRSample, RRSample, SkinSample, Stage } from '@/lib/analytics/types';
 
 export type SimDay = {
   /** Local midnight, unix seconds. */
@@ -17,7 +17,7 @@ export type SimDay = {
   workout?: { start: number; minutes: number; intensity: number };
 };
 
-export type SimStreams = { hr: HRSample[]; rr: RRSample[]; gravity: GravitySample[] };
+export type SimStreams = { hr: HRSample[]; rr: RRSample[]; gravity: GravitySample[]; skin: SkinSample[] };
 
 /** Mulberry32 PRNG. */
 function rng(seed: number) {
@@ -103,6 +103,7 @@ export function simulate(plan: SimDay[], until: number, seed = 7): SimStreams {
   const hr: HRSample[] = [];
   const rr: RRSample[] = [];
   const gravity: GravitySample[] = [];
+  const skin: SkinSample[] = [];
   let g = { x: 0.05, y: 0.1, z: 0.99 };
 
   const emit = (ts: number, bpm: number, moving: number) => {
@@ -126,12 +127,16 @@ export function simulate(plan: SimDay[], until: number, seed = 7): SimStreams {
     const stages = nightStages(minutes, r);
     let beatT = d.bedtime;
     let prevRR = 60000 / d.rhr;
+    // Breathing ~13–16 /min modulates R-R (respiratory sinus arrhythmia); skin ~ raw 826 ± night drift.
+    const breath = (13 + r() * 3) / 60;
+    const skinNight = 826 + gauss(r) * 4;
     for (let m = 0; m < minutes; m++) {
       const st = stages[m];
       const turning = st === 'wake' ? 0.05 : r() < 0.012 ? 0.04 : 0;
       for (let s = 0; s < 60; s++) {
         const ts = d.bedtime + m * 60 + s;
         if (ts >= until) break;
+        if (s === 0) skin.push({ ts, raw: Math.round(skinNight + gauss(r) * 2) });
         const bpm = d.rhr + STAGE_HR[st] + gauss(r) * 1.2 + (m < 60 ? 2 : 0);
         emit(ts, bpm, s === 0 ? turning : turning * 0.2);
       }
@@ -139,7 +144,8 @@ export function simulate(plan: SimDay[], until: number, seed = 7): SimStreams {
       const end = d.bedtime + (m + 1) * 60;
       while (beatT < end && beatT < until) {
         const base = 60000 / (d.rhr + STAGE_HR[st]);
-        const next = base + (prevRR - base) * 0.3 + gauss(r) * d.hrv * STAGE_VAGAL[st] * 0.75;
+        const rsa = d.hrv * STAGE_VAGAL[st] * 0.9 * Math.sin(2 * Math.PI * breath * (beatT - d.bedtime));
+        const next = base + rsa + (prevRR - base) * 0.3 + gauss(r) * d.hrv * STAGE_VAGAL[st] * 0.5;
         prevRR = Math.max(400, Math.min(1700, next));
         rr.push({ ts: Math.floor(beatT), ms: Math.round(prevRR) });
         beatT += prevRR / 1000;
@@ -170,5 +176,5 @@ export function simulate(plan: SimDay[], until: number, seed = 7): SimStreams {
       }
     }
   }
-  return { hr, rr, gravity };
+  return { hr, rr, gravity, skin };
 }
