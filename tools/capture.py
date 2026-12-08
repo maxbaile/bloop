@@ -62,13 +62,25 @@ def frame(cmd: int, seq: int, payload: bytes) -> bytes:
     return b"\xaa" + length + bytes([crc8(length)]) + inner + zlib.crc32(inner).to_bytes(4, "little")
 
 
-async def main(seconds: int, out: str):
-    print("Scanning for the strap (service 6108…)…")
-    device = await BleakScanner.find_device_by_filter(
-        lambda d, ad: SERVICE in [u.lower() for u in (ad.service_uuids or [])], timeout=20
-    )
+def is_strap(d, ad) -> bool:
+    uuids = [u.lower() for u in (ad.service_uuids or [])]
+    name = (ad.local_name or d.name or "").upper()
+    return SERVICE in uuids or "WHOOP" in name
+
+
+async def scan_only():
+    """List nearby advertisers (no connection) to check the strap is visible."""
+    found = await BleakScanner.discover(timeout=15, return_adv=True)
+    for d, ad in sorted(found.values(), key=lambda x: -(x[1].rssi or -999)):
+        tag = "  <-- strap" if is_strap(d, ad) else ""
+        print(f"{ad.rssi:>4} dBm  {ad.local_name or d.name or '?':<28} {d.address}{tag}")
+
+
+async def main(seconds: int, out: str, probe_clock: bool = False):
+    print("Scanning for the strap (service 6108… or name WHOOP)…")
+    device = await BleakScanner.find_device_by_filter(is_strap, timeout=30)
     if not device:
-        raise SystemExit("Strap not found. Is it nearby and disconnected from your phone?")
+        raise SystemExit("Strap not found. Is it nearby and disconnected from your phone? Try --scan.")
     print(f"Found {device.name} ({device.address})")
 
     t0 = time.time()
@@ -95,9 +107,18 @@ async def main(seconds: int, out: str):
                 await asyncio.sleep(0.3)
 
             await send("GET_BATTERY_LEVEL", response=True)  # bonding write
+            if probe_clock:
+                # Which GET_CLOCK form does this firmware answer? Nothing else is sent.
+                await send("GET_CLOCK", b"")
+                await asyncio.sleep(1.5)
+                await send("GET_CLOCK", b"\x00")
+                print(f"Recording {seconds}s…")
+                await asyncio.sleep(seconds)
+                print(f"Saved {out}.")
+                return
             await send("GET_HELLO_HARVARD")
             await send("REPORT_VERSION_INFO")
-            await send("GET_CLOCK", b"")
+            await send("GET_CLOCK", b"\x00")  # firmware 41.x ignores the empty form
             await send("GET_DATA_RANGE")
             await asyncio.sleep(1.5)
             await send("SEND_HISTORICAL_DATA", b"\x00", response=True)
@@ -110,5 +131,7 @@ if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     ap.add_argument("--seconds", type=int, default=60)
     ap.add_argument("--out", default="capture.jsonl")
+    ap.add_argument("--scan", action="store_true", help="only list nearby devices, no connection")
+    ap.add_argument("--probe-clock", action="store_true", help="only try both GET_CLOCK forms")
     a = ap.parse_args()
-    asyncio.run(main(a.seconds, a.out))
+    asyncio.run(scan_only() if a.scan else main(a.seconds, a.out, a.probe_clock))

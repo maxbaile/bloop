@@ -3,7 +3,7 @@
  *
  *   connect → ready (characteristics subscribed)
  *     → BOND: one confirmed write (GET_BATTERY_LEVEL) triggers iOS just-works bonding
- *     → handshake ONCE per connection: hello, SET_CLOCK (8-byte form), GET_CLOCK (empty),
+ *     → handshake ONCE per connection: hello, GET_CLOCK [0] (before setting it), SET_CLOCK (9-byte form),
  *       stop the type-43 raw flood, GET_DATA_RANGE, firmware version
  *     → +1.5 s: first historical offload; then every 15 min; keep-alive every 30 s.
  *
@@ -26,7 +26,7 @@ import { parseStandardHR } from '@/lib/protocol/heart-rate';
 import { EventNum, isOffloadFrame, parseFrame, type Parsed } from '@/lib/protocol/parse';
 import { getState, log, setState } from '@/lib/store';
 
-import { Backfiller } from './backfiller';
+import { Backfiller, MIN_PLAUSIBLE_TS } from './backfiller';
 
 const PERIODIC_SYNC_S = 900;
 const EVENT_SYNC_FLOOR_S = 90;
@@ -37,9 +37,10 @@ const LIVE_FLUSH_MS = 60_000;
 
 type SyncTrigger = 'connect' | 'periodic' | 'strap' | 'foreground' | 'manual';
 
+const COMMAND_GAP_MS = 250;
+
 class StrapClient {
   private started = false;
-  private reassembler = new Reassembler();
   private seq = 0;
   private bonded = false;
   private handshakeDone = false;
@@ -152,7 +153,7 @@ class StrapClient {
 
   private async onReady() {
     log('Strap prêt, appairage…');
-    setState({ conn: 'connected' });
+    setState({ conn: 'connected', pairingLost: false });
     this.lastDataAt = Date.now();
     try {
       // THE BOND: one confirmed write. iOS pairs (just-works) as it is acknowledged.
@@ -167,8 +168,11 @@ class StrapClient {
     this.handshakeDone = true;
 
     this.send(Cmd.GET_HELLO_HARVARD);
+    // Read the strap clock BEFORE setting it: a reset RTC (dead battery) dates its stored records
+    // in 1970, and the difference is what lets us re-date them. Firmware 41.x ignores an empty
+    // GET_CLOCK and only answers the [0] form (verified on a real strap).
+    this.send(Cmd.GET_CLOCK, [0x00]);
     this.send(Cmd.SET_CLOCK, setClockPayload());
-    this.send(Cmd.GET_CLOCK, []);
     this.send(Cmd.SEND_R10_R11_REALTIME, [0x00]); // stop the ~2/s type-43 raw flood
     this.send(Cmd.REPORT_VERSION_INFO);
     this.send(Cmd.GET_DATA_RANGE);
@@ -179,19 +183,41 @@ class StrapClient {
     this.liveFlushTimer = setInterval(() => this.flushLive(), LIVE_FLUSH_MS);
   }
 
+  /**
+   * The strap's clock, read before SET_CLOCK. A clock before 2020 means its RTC reset: records it
+   * stored since then need `now − strapClock` added. That skew is persisted, because those records
+   * may only be offloaded on a later connection, after the clock has been fixed.
+   */
+  private async onStrapClock(strapClock: number) {
+    const now = Math.floor(Date.now() / 1000);
+    const db = await openDb('bloop.db');
+    if (strapClock < MIN_PLAUSIBLE_TS) {
+      const skew = now - strapClock;
+      this.backfill.skew = skew;
+      await kvSet(db, 'clockSkew', skew);
+      log(`Horloge du bracelet réinitialisée : décalage ${Math.round(skew / 86400)} j, mesures redatées`);
+    } else {
+      this.backfill.skew = (await kvGet<number>(db, 'clockSkew')) ?? null;
+      log(`Horloge du bracelet : dérive ${strapClock - now}s`);
+    }
+  }
+
   private onDisconnected(error: string | null) {
-    log(`Déconnecté${error ? ` (${error})` : ''}`);
+    // CBError.peerRemovedPairingInformation: iOS keeps a stale bond the strap has dropped.
+    const pairingLost = !!error && /pairing information/i.test(error);
+    if (!(pairingLost && getState().pairingLost)) log(`Déconnecté${error ? ` (${error})` : ''}`);
     this.flushLive();
     this.reset();
-    setState({ conn: 'idle', bonded: false, hr: null });
+    setState({ conn: 'idle', bonded: false, hr: null, pairingLost });
     // iOS keeps a pending connect alive: re-issue it so we reconnect whenever the strap is back.
-    if (!this.intentional && getState().device) setTimeout(() => this.connect(), 3000);
+    // A stale bond only clears once the user forgets the device in Settings: retry slowly.
+    if (!this.intentional && getState().device) setTimeout(() => this.connect(), pairingLost ? 10_000 : 3000);
   }
 
   private reset() {
     this.bonded = false;
     this.handshakeDone = false;
-    this.reassembler.reset();
+    this.reassemblers.clear();
     this.backfill.stop();
     this.drain = [];
     if (this.periodic) clearInterval(this.periodic);
@@ -210,10 +236,12 @@ class StrapClient {
       if (bytes.length) setState({ battery: bytes[0] });
       return;
     }
-    for (const frame of this.reassembler.feed(bytes)) {
+    // One reassembler PER CHANNEL: the strap interleaves command responses (0003), live events
+    // (0004) and the offload stream (0005); a shared buffer splices them mid-frame and both fail CRC.
+    for (const frame of this.reassemblerFor(channel).feed(bytes)) {
       const p = parseFrame(frame);
       if (!p) continue;
-      this.route(p);
+      this.route(p, channel);
       if (this.backfill.active && isOffloadFrame(frame)) {
         this.armIdle();
         this.drain.push(p);
@@ -222,18 +250,25 @@ class StrapClient {
     }
   }
 
-  private route(p: Parsed) {
+  private reassemblers = new Map<Channel, Reassembler>();
+  private reassemblerFor(channel: Channel): Reassembler {
+    let r = this.reassemblers.get(channel);
+    if (!r) this.reassemblers.set(channel, (r = new Reassembler()));
+    return r;
+  }
+
+  private route(p: Parsed, channel: Channel) {
     switch (p.kind) {
       case 'response':
         if (p.batteryPct !== undefined) setState({ battery: Math.round(p.batteryPct) });
         if (p.firmware) setState({ firmware: p.firmware });
-        if (p.clock !== undefined) {
-          const drift = p.clock - Math.floor(Date.now() / 1000);
-          log(`Horloge strap: dérive ${drift}s`);
-        }
+        if (p.clock !== undefined) this.onStrapClock(p.clock);
         if (p.range) log(`Historique strap: ${dayKeyOfTs(p.range.oldest)} → ${dayKeyOfTs(p.range.newest)}`);
         break;
       case 'event':
+        // Events replayed from the offload (data channel) are history: they must not overwrite
+        // the strap's current state (an April battery event once showed 49 % for a 71 % strap).
+        if (channel !== 'event') break;
         if (p.event === EventNum.WRIST_ON) setState({ worn: true });
         if (p.event === EventNum.WRIST_OFF) setState({ worn: false });
         if (p.event === EventNum.CHARGING_ON) setState({ charging: true });
@@ -372,11 +407,15 @@ class StrapClient {
   private send(cmd: CmdCode, payload: number[] = [0x00], withResponse = false): Promise<void> {
     const ble = WhoopBle;
     if (!ble) return Promise.reject(new Error('BLE unavailable'));
-    const run = () => {
+    const run = async () => {
       this.seq = (this.seq + 1) & 0xff;
       const frame = commandFrame(cmd, this.seq, payload);
       if (cmd !== Cmd.GET_BATTERY_LEVEL && cmd !== Cmd.HISTORICAL_DATA_RESULT) log(`→ ${cmdName(cmd)}`);
-      return ble.write(toBase64(frame), withResponse);
+      await ble.write(toBase64(frame), withResponse);
+      // A write-without-response resolves as soon as iOS queues it. Firmware 41.x silently drops
+      // commands that arrive back to back (a real strap answered only 1 of 6 handshake commands
+      // sent in the same millisecond), so pace them like the validated Mac capture (0.3 s).
+      if (!withResponse) await new Promise((r) => setTimeout(r, COMMAND_GAP_MS));
     };
     const p = this.writeChain.then(run, run);
     this.writeChain = p.catch(() => undefined);

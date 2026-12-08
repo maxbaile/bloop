@@ -1,7 +1,7 @@
 /// <reference types="bun" />
 import { describe, expect, test } from 'bun:test';
 
-import { Backfiller, toBatch } from '../ble/backfiller';
+import { Backfiller, fixTs, MIN_PLAUSIBLE_TS, toBatch } from '../ble/backfiller';
 import { fromBase64, fromHex, toBase64 } from '../protocol/bytes';
 import { Cmd, commandFrame, setClockPayload } from '../protocol/commands';
 import { crc32, crc8 } from '../protocol/crc';
@@ -34,8 +34,8 @@ describe('framing', () => {
     expect(() => commandFrame(29 as never, 1)).toThrow(); // REBOOT
   });
 
-  test('SET_CLOCK payload is 8 bytes LE', () => {
-    expect(setClockPayload(0x01020304)).toEqual([4, 3, 2, 1, 0, 0, 0, 0]);
+  test('SET_CLOCK payload is the 9-byte WHOOP 4.0 body (the 8-byte form is ignored by fw 41.17)', () => {
+    expect(setClockPayload(0x01020304)).toEqual([4, 3, 2, 1, 0, 0, 0, 0, 0]);
   });
 
   test('reassembles fragments and skips garbage / false SOF', () => {
@@ -102,7 +102,8 @@ describe('parse', () => {
 });
 
 describe('backfiller safe-trim', () => {
-  const hist = (unix: number, hr: number): Parsed => ({ kind: 'historical', version: 24, unix, hr, rr: [] });
+  const T0 = 1_796_000_000; // a real 2026 timestamp: small offsets keep the tests readable
+  const hist = (unix: number, hr: number): Parsed => ({ kind: 'historical', version: 24, unix: T0 + unix, hr, rr: [] });
   const end = (trim: number): Parsed => ({ kind: 'metadata', meta: 2, trim, endData: [trim, 0, 0, 0, 1, 2, 3, 4] });
 
   test('acks only after persistence, in order', async () => {
@@ -124,7 +125,7 @@ describe('backfiller safe-trim', () => {
     expect(await bf.ingest({ kind: 'metadata', meta: 3 })).toBe(true);
     expect(log).toEqual(['persist 2', 'ack 1', 'ack 2']);
     expect(bf.records).toBe(2);
-    expect(bf.oldestTs).toBe(100);
+    expect(bf.oldestTs).toBe(T0 + 100);
   });
 
   test('never acks when persistence fails', async () => {
@@ -144,6 +145,45 @@ describe('backfiller safe-trim', () => {
   });
 
   test('toBatch drops startup hr=0', () => {
-    expect(toBatch([hist(1, 0), hist(2, 70)]).hr).toEqual([{ ts: 2, bpm: 70 }]);
+    expect(toBatch([hist(1, 0), hist(2, 70)]).hr).toEqual([{ ts: T0 + 2, bpm: 70 }]);
+  });
+});
+
+// ── Real strap traffic (WHOOP 4.0, firmware 41.17.4.0, RTC reset after a dead battery) ──
+
+describe('real strap: reset clock', () => {
+  const clockResp = fromHex('aa140003240c0b0301c64ce101d84600000000007ffe476e');
+
+  test('GET_CLOCK [0] response decodes the raw (1971) strap clock', () => {
+    const p = parseFrame(clockResp);
+    expect(p?.kind).toBe('response');
+    if (p?.kind !== 'response') return;
+    expect(p.cmd).toBe(Cmd.GET_CLOCK);
+    expect(p.clock).toBe(31542470);
+  });
+
+  test('records stamped by a reset clock are re-dated with the measured skew', () => {
+    const skew = 1796747814 - 31542470;
+    expect(fixTs(31542470, skew)).toBe(1796747814);
+    expect(fixTs(1796747814, skew)).toBe(1796747814); // plausible stamps are left alone
+    expect(fixTs(31542470, null)).toBeNull();
+    const b = toBatch([{ kind: 'historical', version: 24, unix: 31542470, hr: 61, rr: [980] }], skew);
+    expect(b.hr).toEqual([{ ts: 1796747814, bpm: 61 }]);
+    expect(b.rr).toEqual([{ ts: 1796747814, ms: 980 }]);
+  });
+
+  test('no ack while a reset-clock chunk cannot be dated', async () => {
+    const acks: number[][] = [];
+    const bf = new Backfiller({ persist: async () => {}, ack: async (d) => void acks.push(d) });
+    bf.begin();
+    await bf.ingest({ kind: 'historical', version: 24, unix: 31542470, hr: 61, rr: [] });
+    const end: Parsed = { kind: 'metadata', meta: 2, endData: [1, 2, 3, 4, 5, 6, 7, 8] };
+    await expect(bf.ingest(end)).rejects.toThrow();
+    expect(acks).toHaveLength(0);
+    bf.skew = 1796747814 - 31542470;
+    await bf.ingest({ kind: 'historical', version: 24, unix: 31542470, hr: 61, rr: [] });
+    await bf.ingest(end);
+    expect(acks).toHaveLength(1);
+    expect(MIN_PLAUSIBLE_TS).toBeGreaterThan(31542470);
   });
 });

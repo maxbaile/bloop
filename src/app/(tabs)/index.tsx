@@ -258,7 +258,23 @@ function StrapStatus() {
   const lastSync = useApp((s) => s.lastSync);
   const recompute = useApp((s) => s.recompute);
   const device = useApp((s) => s.device);
+  const pairingLost = useApp((s) => s.pairingLost);
   if (mode !== 'strap') return null;
+
+  if (pairingLost) {
+    return (
+      <Card style={{ gap: S.xs, borderWidth: 1, borderColor: `${C.red}55` }}>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: S.sm }}>
+          <Icon name="exclamationmark.triangle.fill" size={14} color={C.red} />
+          <Label color={C.text}>Association à refaire</Label>
+        </View>
+        <Body size={14} color={C.text2}>
+          Ton bracelet a été associé à un autre appareil. Va dans Réglages → Bluetooth, touche ⓘ à côté de « {device?.name ?? 'WHOOP'} » puis
+          « Oublier cet appareil ». Bloop se reconnectera tout seul.
+        </Body>
+      </Card>
+    );
+  }
 
   let status: string;
   if (!device) status = 'Aucun bracelet associé';

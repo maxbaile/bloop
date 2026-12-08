@@ -17,7 +17,8 @@
           "bluetooth-central"
         ],
         "ITSAppUsesNonExemptEncryption": false
-      }
+      },
+      "appleTeamId": "7STKGSLBEN"
     },
     "android": {
       "adaptiveIcon": {

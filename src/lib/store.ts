@@ -27,6 +27,11 @@ export type AppState = {
   syncing: { records: number } | null;
   recompute: { done: number; total: number } | null;
   firmware: string | null;
+  /**
+   * iOS holds a bond the strap has forgotten (it bonded to another device since). Only the user
+   * can clear it: Settings → Bluetooth → Forget This Device.
+   */
+  pairingLost: boolean;
   scanResults: { id: string; name: string; rssi: number | null }[];
   dataVersion: number;
   logs: string[];
@@ -48,6 +53,7 @@ let state: AppState = {
   syncing: null,
   recompute: null,
   firmware: null,
+  pairingLost: false,
   scanResults: [],
   dataVersion: 0,
   logs: [],

@@ -50,9 +50,12 @@ export function commandFrame(cmd: CmdCode, seq: number, payload: number[] = [0x0
   return buildFrame([PacketType.COMMAND, seq & 0xff, cmd, ...payload]);
 }
 
-/** SET_CLOCK payload: [unix seconds u32 LE][subseconds u32 LE = 0]. Must be exactly 8 bytes. */
+/** SET_CLOCK payload for WHOOP 4.0: [unix seconds u32 LE][5 × 0x00] (9 bytes). */
 export function setClockPayload(nowSec = Math.floor(Date.now() / 1000)): number[] {
-  return [...u32leBytes(nowSec), 0, 0, 0, 0];
+  // WHOOP 4.0 firmware 41.17.x latches its RTC only with the 9-byte body [u32 LE][5 × 0x00]; the
+  // 8-byte form (newer firmware) is silently ignored, the clock stays reset, and an un-clocked strap
+  // stores nothing to flash. Verified on a real strap (41.17.4.0) and documented by NOOP (41.17.6.0).
+  return [...u32leBytes(nowSec), 0, 0, 0, 0, 0];
 }
 
 /** SET_ALARM_TIME payload: [0x01][epoch u32 LE][0x00, 0x00]. */

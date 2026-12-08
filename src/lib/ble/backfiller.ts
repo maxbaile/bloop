@@ -16,8 +16,16 @@ export type BackfillIO = {
   ack(endData: number[]): Promise<void>;
 };
 
+/** 2020-01-01: anything older was stamped by a strap whose RTC reset (e.g. after a dead battery). */
+export const MIN_PLAUSIBLE_TS = 1_577_836_800;
+
 export class Backfiller {
   active = false;
+  /**
+   * Seconds to add to timestamps the strap wrote while its clock was reset (phone time − strap
+   * time, measured by GET_CLOCK *before* SET_CLOCK). null = unknown.
+   */
+  skew: number | null = null;
   records = 0;
   /** Oldest sample timestamp persisted in this session (to know which days to recompute). */
   oldestTs: number | null = null;
@@ -65,7 +73,12 @@ export class Backfiller {
     const frames = this.chunk;
     this.chunk = [];
     if (frames.length > 0) {
-      const batch = toBatch(frames);
+      // A reset clock with no known skew: don't ack, so the strap keeps the chunk until we can
+      // date it (GET_CLOCK answers within the handshake; the next sync will have it).
+      if (this.skew === null && frames.some((f) => frameTs(f) < MIN_PLAUSIBLE_TS)) {
+        throw new Error('horloge du bracelet inconnue : bloc conservé sur le bracelet');
+      }
+      const batch = toBatch(frames, this.skew);
       await this.io.persist(batch); // throws → no ack → strap keeps the chunk
       this.records += frames.length;
       const first = batch.hr?.[0]?.ts;
@@ -76,17 +89,32 @@ export class Backfiller {
   }
 }
 
-export function toBatch(frames: Parsed[]): StreamBatch {
+function frameTs(p: Parsed): number {
+  return p.kind === 'historical' ? p.unix : p.kind === 'event' ? p.ts : Infinity;
+}
+
+/** Real unix time for a strap timestamp, or null when it can't be dated. */
+export function fixTs(ts: number, skew: number | null): number | null {
+  if (ts >= MIN_PLAUSIBLE_TS) return ts;
+  if (skew === null) return null;
+  const fixed = ts + skew;
+  return fixed >= MIN_PLAUSIBLE_TS ? fixed : null;
+}
+
+export function toBatch(frames: Parsed[], skew: number | null = null): StreamBatch {
   const b: Required<StreamBatch> = { hr: [], rr: [], gravity: [], battery: [], events: [] };
   for (const p of frames) {
     if (p.kind === 'historical') {
-      const ts = p.unix;
+      const ts = fixTs(p.unix, skew);
+      if (ts === null) continue;
       if (p.hr > 0) b.hr.push({ ts, bpm: p.hr });
       for (const ms of p.rr) b.rr.push({ ts, ms });
       if (p.gravity) b.gravity.push({ ts, x: p.gravity[0], y: p.gravity[1], z: p.gravity[2] });
     } else if (p.kind === 'event') {
-      b.events.push({ ts: p.ts, kind: p.event });
-      if (p.event === EventNum.BATTERY_LEVEL && p.battery) b.battery.push({ ts: p.ts, ...p.battery });
+      const ts = fixTs(p.ts, skew);
+      if (ts === null) continue;
+      b.events.push({ ts, kind: p.event });
+      if (p.event === EventNum.BATTERY_LEVEL && p.battery) b.battery.push({ ts, ...p.battery });
     }
   }
   b.hr.sort((a, c) => a.ts - c.ts);
