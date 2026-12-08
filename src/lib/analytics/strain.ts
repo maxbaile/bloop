@@ -57,8 +57,11 @@ export function zoneSeconds(hr: HRSample[], maxHr: number): number[] {
   const z = [0, 0, 0, 0, 0];
   const dts = durations(hr);
   for (let i = 0; i < hr.length; i++) {
-    const p = hr[i].bpm / maxHr;
-    if (p >= 0.5) z[Math.min(4, Math.floor((p - 0.5) * 10))] += dts[i];
+    // Integer comparison: 10·bpm vs k·maxHr, no floating-point rounding at the boundaries.
+    const b = hr[i].bpm * 10;
+    if (b < 5 * maxHr) continue;
+    const zone = b >= 9 * maxHr ? 4 : b >= 8 * maxHr ? 3 : b >= 7 * maxHr ? 2 : b >= 6 * maxHr ? 1 : 0;
+    z[zone] += dts[i];
   }
   return z;
 }

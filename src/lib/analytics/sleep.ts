@@ -13,7 +13,7 @@
  * EEG-free staging tops out around 65–73 % epoch agreement in the literature: treat stages,
  * especially deep minutes, as estimates.
  */
-import { cleanRR, rmssd } from './hrv';
+import { cleanRR, isPair, rmssdOf } from './hrv';
 import { lowerBound, mean, median, medianInt, percentile, window } from './stats';
 import type { GravitySample, HRSample, RRSample, SleepSession, Stage, StageSegment } from './types';
 
@@ -144,33 +144,28 @@ function rollingStats(xs: number[], half: number): { mean: number[]; sd: number[
 }
 
 /**
- * RMSSD per epoch over a ±2.5 min window. R-R is cleaned ONCE for the whole session, then
- * successive squared differences are prefix-summed so each epoch is O(log n).
+ * RMSSD per epoch over a ±2.5 min window. R-R is cleaned ONCE for the whole session, then the
+ * squared differences of real successive pairs are prefix-summed so each epoch is O(log n).
  */
 function epochRmssd(ep: Epoch[], rr: RRSample[]): number[] {
-  // Clean values while keeping timestamps aligned (cleanRR drops beats; re-attach by walking).
-  const inRange = rr.filter((r) => r.ms >= 300 && r.ms <= 2000);
-  const cleanVals = cleanRR(inRange.map((r) => r.ms));
-  const clean: RRSample[] = [];
-  for (let i = 0, j = 0; i < inRange.length && j < cleanVals.length; i++) {
-    if (inRange[i].ms === cleanVals[j]) {
-      clean.push(inRange[i]);
-      j++;
-    }
-  }
-  const n = clean.length;
-  const sq = new Float64Array(n + 1); // sq[k] = Σ_{i<k} (rr[i+1]-rr[i])²
-  for (let i = 0; i + 1 < n; i++) {
-    const d = clean[i + 1].ms - clean[i].ms;
+  const c = cleanRR(rr);
+  const n = rr.length;
+  const sq = new Float64Array(n + 1); // sq[k]: Σ d² of valid pairs (i−1, i) with i < k
+  const cnt = new Int32Array(n + 1);
+  for (let i = 0; i < n; i++) {
+    const ok = isPair(c, i);
+    const d = ok ? c.v[i] - c.v[i - 1] : 0;
     sq[i + 1] = sq[i] + d * d;
+    cnt[i + 1] = cnt[i] + (ok ? 1 : 0);
   }
-  if (n > 0) sq[n] = sq[n - 1];
   return ep.map((e) => {
-    const a = lowerBound(clean, e.ts - 135);
-    const b = lowerBound(clean, e.ts + 165);
-    const beats = b - a;
-    if (beats < 10) return NaN;
-    return Math.sqrt((sq[b - 1] - sq[a]) / (beats - 1));
+    const a = lowerBound(rr, e.ts - 135);
+    const b = lowerBound(rr, e.ts + 165);
+    if (b - a < 2) return NaN;
+    // Pairs whose both beats lie in [a, b): i from a+1 to b−1.
+    const pairs = cnt[b] - cnt[a + 1];
+    if (pairs < 10) return NaN;
+    return Math.sqrt((sq[b] - sq[a + 1]) / pairs);
   });
 }
 
@@ -252,14 +247,24 @@ export function restingHrOf(hr: HRSample[], from: number, to: number): number | 
   return best === null ? null : Math.round(best);
 }
 
-/** Mean RMSSD over 5-min tumbling windows of asleep time. */
+/**
+ * Median RMSSD over 5-min tumbling windows of asleep time. Windows run over continuous sleep, across
+ * light/deep/REM boundaries (staging is heuristic; it shouldn't decide which windows count), and
+ * need 60 real successive pairs.
+ */
 function sessionHrv(rr: RRSample[], segs: StageSegment[]): number | null {
-  const vals: number[] = [];
+  const spans: [number, number][] = [];
   for (const s of segs) {
     if (s.stage === 'wake') continue;
-    for (let t = s.start; t + 300 <= s.end; t += 300) {
-      const nn = cleanRR(window(rr, t, t + 300).map((r) => r.ms));
-      if (nn.length >= 60) vals.push(rmssd(nn)!);
+    const last = spans[spans.length - 1];
+    if (last && s.start <= last[1]) last[1] = Math.max(last[1], s.end);
+    else spans.push([s.start, s.end]);
+  }
+  const vals: number[] = [];
+  for (const [from, to] of spans) {
+    for (let t = from; t + 300 <= to; t += 300) {
+      const r = rmssdOf(cleanRR(window(rr, t, t + 300)));
+      if (r.pairs >= 60) vals.push(r.value!);
     }
   }
   if (vals.length === 0) return null;

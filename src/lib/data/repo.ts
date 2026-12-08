@@ -67,8 +67,8 @@ const DEMO_SEED_VERSION = 3;
 
 let recomputing: Promise<void> | null = null;
 
-/** Bump when the engine gains a metric that past days should get (2: night vitals, 3: HR-anchored R-R). */
-const ANALYTICS_VERSION = 3;
+/** Bump when the engine gains a metric that past days should get (2: night vitals, 3: HR-anchored R-R, 4: beat continuity). */
+const ANALYTICS_VERSION = 4;
 
 /** Recompute the last 30 days once after an engine upgrade, else from `fallbackDay`. */
 export async function recomputeAfterUpgrade(fallbackDay: string) {

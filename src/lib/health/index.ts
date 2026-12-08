@@ -73,7 +73,10 @@ async function run() {
 
     const vitals = nightVitals(days, sleeps);
     for (const key of ['restingHeartRate', 'hrv', 'respiratoryRate'] as HealthQuantity[]) {
-      if (allowed.has(key)) await H.replaceQuantity(key, from, now, vitals[key as keyof typeof vitals]);
+      // Health's only HRV type is SDNN; Bloop measures RMSSD, a different statistic. Not sent: an
+      // empty replace also removes any value Bloop wrote earlier in the window.
+      const samples = key === 'hrv' ? [] : vitals[key as keyof typeof vitals];
+      if (allowed.has(key)) await H.replaceQuantity(key, from, now, samples);
     }
     if (allowed.has('sleep')) sent.push(`${await H.replaceSleep(from, now, sleepSpans(sleeps))} segments de sommeil`);
     if (allowed.has('workout')) sent.push(`${await H.replaceWorkouts(from, now, workoutSpans(workouts))} séances`);

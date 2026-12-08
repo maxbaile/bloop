@@ -49,10 +49,18 @@ export class Backfiller {
     this.oldestTs = null;
   }
 
+  /** A frame of the open chunk failed its CRC: that chunk must not be acked (the strap would trim it). */
+  private corrupt = false;
+
   stop() {
     this.active = false;
     this.open = false;
     this.chunk = [];
+    this.corrupt = false;
+  }
+
+  markCorrupt() {
+    if (this.open) this.corrupt = true;
   }
 
   /** Feed frames IN ARRIVAL ORDER; awaits persistence/acks inline. Returns true when complete. */
@@ -62,6 +70,7 @@ export class Backfiller {
         this.active = true;
         this.open = true;
         this.chunk = [];
+        this.corrupt = false;
       } else if (p.meta === MetaType.HISTORY_END) {
         await this.finishChunk(p.endData);
       } else if (p.meta === MetaType.HISTORY_COMPLETE) {
@@ -70,7 +79,7 @@ export class Backfiller {
       }
       return false;
     }
-    if (this.open && (p.kind === 'historical' || p.kind === 'event')) {
+    if (this.open && (p.kind === 'historical' || p.kind === 'event' || (p.kind === 'other' && p.raw))) {
       this.chunk.push(p);
       this.received++;
     }
@@ -82,6 +91,10 @@ export class Backfiller {
     // Snapshot-and-clear first: records arriving while we await form the next chunk.
     const frames = this.chunk;
     this.chunk = [];
+    if (this.corrupt) {
+      this.corrupt = false;
+      throw new Error('trame corrompue dans le bloc : conservé sur le bracelet, renvoyé à la prochaine synchro');
+    }
     if (frames.length > 0) {
       // A reset clock with no known skew: don't ack, so the strap keeps the chunk until we can
       // date it (GET_CLOCK answers within the handshake; the next sync will have it).
@@ -119,7 +132,7 @@ export function fixTs(ts: number, skew: number | null): number | null {
 }
 
 export function toBatch(frames: Parsed[], skew: number | null = null): StreamBatch {
-  const b: Required<StreamBatch> = { hr: [], rr: [], gravity: [], skin: [], battery: [], events: [] };
+  const b: Required<StreamBatch> = { hr: [], rr: [], gravity: [], skin: [], battery: [], events: [], raw: [] };
   for (const p of frames) {
     if (p.kind === 'historical') {
       const ts = fixTs(p.unix, skew);
@@ -129,6 +142,9 @@ export function toBatch(frames: Parsed[], skew: number | null = null): StreamBat
       if (p.gravity) b.gravity.push({ ts, x: p.gravity[0], y: p.gravity[1], z: p.gravity[2] });
       // Raw skin temperature, kept only inside the plausible worn band (see vitals.ts).
       if (p.raw && p.raw.skinTemp >= SKIN_WORN_MIN && p.raw.skinTemp <= SKIN_WORN_MAX) b.skin.push({ ts, raw: p.raw.skinTemp });
+    } else if (p.kind === 'other' && p.raw) {
+      // A record layout we can't decode yet: kept byte for byte before the ack lets the strap trim it.
+      b.raw.push({ ts: Math.floor(Date.now() / 1000), hex: Array.from(p.raw, (x) => x.toString(16).padStart(2, '0')).join('') });
     } else if (p.kind === 'event') {
       const ts = fixTs(p.ts, skew);
       if (ts === null) continue;

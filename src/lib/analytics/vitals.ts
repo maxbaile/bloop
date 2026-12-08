@@ -10,6 +10,7 @@
  * no-contact floor ~509, saturation 2047, worn band differs between straps). Only the change from
  * the user's own baseline is meaningful, converted with a provisional 0.05 °C per unit.
  */
+import { cleanRR } from './hrv';
 import { median } from './stats';
 import type { RRSample, SkinSample } from './types';
 
@@ -78,15 +79,35 @@ export function windowRespRate(rrMs: number[]): number | null {
   return bestF * 60;
 }
 
+/**
+ * Longest run of consecutive clean beats. The tachogram's time axis is rebuilt by summing intervals,
+ * which is only true when no beat is missing in between.
+ */
+export function longestRun(rr: RRSample[]): number[] {
+  const c = cleanRR(rr);
+  let best: number[] = [];
+  let cur: number[] = [];
+  for (let k = 0; k < rr.length; k++) {
+    if (Number.isNaN(c.v[k])) {
+      cur = [];
+      continue;
+    }
+    if (c.brk[k]) cur = [];
+    cur.push(c.v[k]);
+    if (cur.length > best.length) best = cur;
+  }
+  return best;
+}
+
 /** Night respiratory rate (breaths/min, 1 decimal) over [from, to), or null. */
 export function nightRespRate(rr: RRSample[], from: number, to: number): number | null {
   const rates: number[] = [];
   let i = 0;
   while (i < rr.length && rr[i].ts < from) i++;
   for (let w = from; w + WINDOW_S <= to; w += WINDOW_S) {
-    const beats: number[] = [];
-    for (; i < rr.length && rr[i].ts < w + WINDOW_S; i++) beats.push(rr[i].ms);
-    const r = windowRespRate(beats);
+    const i0 = i;
+    for (; i < rr.length && rr[i].ts < w + WINDOW_S; i++);
+    const r = windowRespRate(longestRun(rr.slice(i0, i)));
     if (r !== null) rates.push(r);
   }
   if (rates.length < 5) return null;

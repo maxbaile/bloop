@@ -49,6 +49,7 @@ Flux : bracelet → `WhoopBle` (octets base64) → `Reassembler` → `parseFrame
 
 - **Safe-trim** : un bloc d'historique n'est acquitté (ce qui autorise le bracelet à l'effacer) qu'**après** écriture en base.
 - **Commandes destructives impossibles** : `commandFrame` refuse tout opcode hors liste blanche (pas de FORCE_TRIM, REBOOT, DFU…).
+- **Bloc corrompu jamais acquitté** : une trame d'historique au CRC faux bloque l'acquittement du bloc (renvoyé à la synchro suivante) ; un enregistrement d'un format inconnu est gardé brut (`raw_frame`) avant l'acquittement.
 - **Handshake une seule fois par connexion** : le renvoyer pendant une synchro bloque le bracelet.
 
 ## Algorithmes (estimations transparentes)
@@ -61,13 +62,13 @@ Flux : bracelet → `WhoopBle` (octets base64) → `Reassembler` → `parseFrame
 | Strain | TRIMP d'Edwards sur %FC de réserve (+ activité légère), échelle log 0–21 |
 | Calories | Keytel (2005) à l'effort, Mifflin–St Jeor au repos |
 | Stress (0–3) | Par tranche de 5 min : FC vs FC de repos (+12 bpm ≈ 1) et VFC vs ta base (log₂, moitié ≈ 1,5), hors mouvement et effort (> 50 % FC de réserve). Nécessite au moins une nuit |
-| Qualité des R-R | Le 4.0 mesure les battements optiquement. Mesuré sur un vrai bracelet en journée : R-R présents sur ~25 % des secondes, et seuls ~14 % à moins de 10 bpm de la FC du bracelet (battements ratés ou inventés par le mouvement). Bloop ne garde que les R-R à ±25 % de la FC de la même seconde, et les stocke dans leur ordre d'arrivée (clé `ts, seq`) |
+| Qualité des R-R | Le 4.0 mesure les battements optiquement. Mesuré sur un vrai bracelet en journée : R-R présents sur ~25 % des secondes, et seuls ~14 % à moins de 10 bpm de la FC du bracelet (battements ratés ou inventés par le mouvement). Bloop ne garde que les R-R à ±25 % de la FC de la même seconde, et les stocke dans leur ordre d'arrivée (clé `ts, seq`). La VFC (RMSSD) ne compare que des battements réellement consécutifs : un battement retiré ou un trou dans le temps coupe la série |
 | R-R en direct | Le profil cardio standard (0x2A37) du 4.0 n'envoie jamais de R-R. Bloop active le flux temps réel du bracelet (`TOGGLE_REALTIME_HR`, paquets type 40 : FC octet 12, nombre de R-R octet 13, 4 emplacements) seulement quand l'app est au premier plan, et impose l'état à chaque connexion (le bracelet le garde d'une session à l'autre) |
 | Diagnostic | Batterie iPhone et bracelet, conso %/h sur la dernière décharge, liaison, synchros (enregistrements, % FC, R-R/s), R-R en direct reçus/gardés. Relevé toutes les 5 min, gardé 14 jours (table `metric`) |
 | Respiration | Arythmie sinusale : fréquence dominante du tachogramme R-R (0,1–0,45 Hz) par fenêtre de 2 min de sommeil, médiane de la nuit |
 | Température cutanée | Registre brut du 4.0 (décalage propre à chaque bracelet) : seul l'écart à ta base compte, 0,05 °C par unité (provisoire) |
 | Moniteur de santé | FC repos, VFC, respiration, température vs tes 30 nuits : norme = moyenne ± max(1,5 σ, plancher), après 4 nuits. SpO₂ non affichée : pas de conversion connue |
-| Apple Santé | Écriture seule : FC par minute, sommeil par phases, séances, FC repos / VFC (RMSSD) / respiration par nuit. Chaque envoi remplace les échantillons de Bloop dans sa fenêtre (filtrés par source) : pas de doublons |
+| Apple Santé | Écriture seule : FC par minute, sommeil par phases, séances, FC repos / respiration par nuit. La VFC n'est pas envoyée : Santé n'a qu'un type SDNN, Bloop mesure un RMSSD. Chaque envoi remplace les échantillons de Bloop dans sa fenêtre (filtrés par source) : pas de doublons |
 | Journal | Écart moyen de Recovery entre jours « oui » et « non » pour chaque comportement, dès 3 réponses de chaque côté |
 
 ## Réveil intelligent

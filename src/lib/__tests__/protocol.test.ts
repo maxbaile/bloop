@@ -1,3 +1,4 @@
+import type { StreamBatch } from '../db/database';
 /// <reference types="bun" />
 import { describe, expect, test } from 'bun:test';
 
@@ -126,6 +127,23 @@ describe('backfiller safe-trim', () => {
     expect(log).toEqual(['persist 2', 'ack 1', 'ack 2']);
     expect(bf.records).toBe(2);
     expect(bf.oldestTs).toBe(T0 + 100);
+  });
+
+  test('undecodable records are stored raw before the ack; a corrupt frame blocks it', async () => {
+    const saved: StreamBatch[] = [];
+    const acks: number[] = [];
+    const bf = new Backfiller({ persist: async (b) => void saved.push(b), ack: async (d) => void acks.push(d[0]) });
+    bf.begin();
+    await bf.ingest({ kind: 'metadata', meta: 1 });
+    await bf.ingest({ kind: 'other', type: 47, raw: Uint8Array.from([0xaa, 0x01]) });
+    await bf.ingest(end(1));
+    expect(saved[0].raw).toEqual([{ ts: expect.any(Number), hex: 'aa01' }]);
+    expect(acks).toEqual([1]);
+    await bf.ingest({ kind: 'metadata', meta: 1 });
+    await bf.ingest(hist(100, 60));
+    bf.markCorrupt();
+    await expect(bf.ingest(end(2))).rejects.toThrow();
+    expect(acks).toEqual([1]);
   });
 
   test('never acks when persistence fails', async () => {

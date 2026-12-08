@@ -9,7 +9,7 @@ import type { DayMetrics, GravitySample, HRSample, RRSample, SkinSample, SleepSe
 
 export type DB = SQLite.SQLiteDatabase;
 
-const SCHEMA_VERSION = 5;
+const SCHEMA_VERSION = 6;
 
 const MIGRATION_1 = `
 PRAGMA journal_mode = WAL;
@@ -51,7 +51,12 @@ DROP TABLE rr;
 ALTER TABLE rr_v2 RENAME TO rr;
 `;
 
-const MIGRATIONS = [MIGRATION_1, MIGRATION_2, MIGRATION_3, MIGRATION_4, MIGRATION_5];
+/** History records of a layout Bloop can't decode yet, kept raw (hex) instead of being trimmed away. */
+const MIGRATION_6 = `
+CREATE TABLE IF NOT EXISTS raw_frame (ts INTEGER NOT NULL, hex TEXT NOT NULL);
+`;
+
+const MIGRATIONS = [MIGRATION_1, MIGRATION_2, MIGRATION_3, MIGRATION_4, MIGRATION_5, MIGRATION_6];
 
 const cache = new Map<string, Promise<DB>>();
 
@@ -62,8 +67,16 @@ export function openDb(name: 'bloop.db' | 'bloop-demo.db'): Promise<DB> {
       const db = await SQLite.openDatabaseAsync(name);
       const row = await db.getFirstAsync<{ user_version: number }>('PRAGMA user_version');
       const from = row?.user_version ?? 0;
-      for (let v = from; v < SCHEMA_VERSION; v++) await db.execAsync(MIGRATIONS[v]);
-      if (from < SCHEMA_VERSION) await db.execAsync(`PRAGMA user_version = ${SCHEMA_VERSION}`);
+      // One transaction per step, version bump included: an interrupted migration rolls back whole
+      // and simply runs again at the next launch.
+      for (let v = from; v < SCHEMA_VERSION; v++) {
+        try {
+          await db.execAsync(`BEGIN IMMEDIATE; ${MIGRATIONS[v]} PRAGMA user_version = ${v + 1}; COMMIT;`);
+        } catch (e) {
+          await db.execAsync('ROLLBACK').catch(() => undefined);
+          throw e;
+        }
+      }
       return db;
     })();
     cache.set(name, p);
@@ -90,6 +103,7 @@ export type StreamBatch = {
   skin?: SkinSample[];
   battery?: { ts: number; pct?: number; mv?: number; charging?: boolean }[];
   events?: { ts: number; kind: number }[];
+  raw?: { ts: number; hex: string }[];
 };
 
 export async function insertStreams(db: DB, b: StreamBatch) {
@@ -105,6 +119,7 @@ export async function insertStreams(db: DB, b: StreamBatch) {
       (b.battery ?? []).map((s) => [s.ts, s.pct ?? null, s.mv ?? null, s.charging == null ? null : s.charging ? 1 : 0]),
     );
     await bulkInsert(db, 'event', ['ts', 'kind'], (b.events ?? []).map((e) => [e.ts, e.kind]));
+    await bulkInsert(db, 'raw_frame', ['ts', 'hex'], (b.raw ?? []).map((r) => [r.ts, r.hex]));
   });
 }
 
@@ -188,7 +203,7 @@ export async function kvSet(db: DB, key: string, value: unknown) {
 
 export async function wipe(db: DB) {
   await db.execAsync(
-    'DELETE FROM hr; DELETE FROM rr; DELETE FROM gravity; DELETE FROM battery; DELETE FROM event; DELETE FROM day_metric; DELETE FROM sleep_session; DELETE FROM workout; DELETE FROM journal; DELETE FROM skin; DELETE FROM metric;',
+    'DELETE FROM hr; DELETE FROM rr; DELETE FROM gravity; DELETE FROM battery; DELETE FROM event; DELETE FROM day_metric; DELETE FROM sleep_session; DELETE FROM workout; DELETE FROM journal; DELETE FROM skin; DELETE FROM metric; DELETE FROM raw_frame; DELETE FROM kv WHERE key LIKE \'diag%\';',
   );
 }
 

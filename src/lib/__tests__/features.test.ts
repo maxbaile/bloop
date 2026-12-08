@@ -8,6 +8,9 @@ import type { HRSample } from '@/lib/analytics/types';
 import { activityMessage, bedtimeFor, bedtimeMessage, morningMessage } from '@/lib/notifications/messages';
 import { setAlarmPayload } from '@/lib/protocol/commands';
 import { anchorLive, anchorRR } from '@/lib/analytics/hrv';
+import { zoneSeconds } from '@/lib/analytics/strain';
+import { buildFrame } from '@/lib/protocol/framing';
+import { parseFrame } from '@/lib/protocol/parse';
 import { withSeq } from '@/lib/db/seq';
 import { drainRate, hoursLeft } from '@/lib/diagnostics/drain';
 import { minuteHr, nightVitals, sleepSpans } from '@/lib/health/spans';
@@ -37,6 +40,31 @@ describe('stress', () => {
     expect(d.low).toBe(30);
     expect(d.high).toBe(30);
     expect(d.active).toBe(30);
+  });
+
+  test('a few seconds of data never count as whole 5-min buckets', () => {
+    // Audit case: 6 samples over 301 s gave 10 min of "low stress".
+    const from = 1_796_000_000;
+    const hr = [0, 1, 2, 298, 299, 300].map((t) => ({ ts: from + t, bpm: 60 }));
+    const d = stressDay({ from, to: from + 301, hr, rr: [], gravity: [], restingHr: 58, baselineHrv: 60, maxHr: 190 });
+    expect(d.low + d.medium + d.high).toBe(0);
+  });
+});
+
+describe('protocol hardening', () => {
+  test('a short history frame never reads its CRC as data', () => {
+    // [type 47, version 24, …] cut before the HR byte, CRCs valid.
+    const f = buildFrame([47, 24, 0, 0, 0, 0, 0, 0x80, 0x5c, 0x0d, 0x6b]);
+    const p = parseFrame(f)!;
+    expect(p.kind).toBe('other');
+  });
+  test('trailing bytes after the CRC are rejected', () => {
+    const f = buildFrame([40, 2, 0, 0, 0, 0, 0, 0, 70, 0]);
+    expect(parseFrame(Uint8Array.from([...f, 0]))).toBeNull();
+  });
+  test('zones: exact thresholds land in the upper zone', () => {
+    const hr = [120, 140].map((bpm, i) => ({ ts: i * 10, bpm }));
+    expect(zoneSeconds(hr, 200)).toEqual([0, 1, 1, 0, 0]);
   });
 });
 
@@ -225,8 +253,16 @@ describe('R-R quality', () => {
       { ts: 11, ms: 900 }, // 67 bpm: kept
       { ts: 30, ms: 1000 }, // no HR nearby: dropped
     ];
-    expect(anchorRR(rr, hr).map((r) => r.ms)).toEqual([1000, 900]);
-    expect(anchorLive([684, 691, 1400], 97)).toEqual([684, 691]);
+    expect(anchorRR(rr, hr).map((r) => [r.ms, !!r.gap])).toEqual([
+      [1000, false],
+      [900, true],
+    ]);
+    const live = anchorLive([684, 1400, 691], 97, 50);
+    expect(live.beats).toEqual([
+      { ts: 50, ms: 684 },
+      { ts: 50, ms: 691, gap: true },
+    ]);
+    expect(live.endsDropped).toBe(false);
   });
 
   test('beats of one second keep their arrival order', () => {

@@ -2,7 +2,7 @@
 import { describe, expect, test } from 'bun:test';
 
 import { analyzeDay, type DayHistory } from '../analytics/engine';
-import { cleanRR, rmssd } from '../analytics/hrv';
+import { beatsOf, cleanRR, hrvRmssd, rmssd } from '../analytics/hrv';
 import { recoveryBand, recoveryScore } from '../analytics/recovery';
 import { strainFromTrimp } from '../analytics/strain';
 import { DEFAULT_PROFILE, type DayMetrics } from '../analytics/types';
@@ -14,7 +14,16 @@ describe('hrv', () => {
     expect(rmssd([800, 810, 790, 820])).toBeCloseTo(Math.sqrt((100 + 400 + 900) / 3), 6);
   });
   test('ectopic beats are removed', () => {
-    expect(cleanRR([800, 805, 810, 400, 815, 812, 808])).not.toContain(400);
+    expect(Array.from(cleanRR(beatsOf([800, 805, 810, 400, 815, 812, 808])).v)).not.toContain(400);
+  });
+  test('no successive difference across a removed beat (two plateaux)', () => {
+    // Audit case: 800 ms then 950 ms plateaux split by an invalid interval gave 24 ms of RMSSD.
+    const rr = beatsOf([...Array(30).fill(800), 3000, ...Array(30).fill(950)]);
+    expect(hrvRmssd(rr)).toBe(0);
+  });
+  test('the beat itself is not part of its local median', () => {
+    const c = cleanRR(beatsOf([2000, 2000, 1600, 1600, 300, 300, 300]));
+    expect(Array.from(c.v).filter((v) => !Number.isNaN(v)).length).toBeLessThan(7);
   });
 });
 

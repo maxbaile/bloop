@@ -62,7 +62,6 @@ export function stressDay(input: {
   let sum = 0;
   let n = 0;
   const activeHr = restingHr + 0.5 * (maxHr - restingHr);
-  const bucketMin = STRESS_BUCKET_S / 60;
 
   let hi = lowerBound(hr, from);
   let ri = lowerBound(rr, from);
@@ -75,8 +74,9 @@ export function stressDay(input: {
       hs += hr[hi].bpm;
       hn++;
     }
-    const beats: number[] = [];
-    for (; ri < rr.length && rr[ri].ts < end; ri++) beats.push(rr[ri].ms);
+    const r0 = ri;
+    for (; ri < rr.length && rr[ri].ts < end; ri++);
+    const beats = rr.slice(r0, ri);
     let motion = 0;
     let gn = 0;
     for (; gi < gravity.length && gravity[gi].ts < end; gi++) {
@@ -87,19 +87,21 @@ export function stressDay(input: {
         gn++;
       }
     }
-    if (hn < 3) {
+    // At least one HR sample per 5 s of the bucket: a few seconds don't make 5 minutes.
+    const span = end - t;
+    if (hn < Math.max(3, span * 0.2)) {
       series.push(NO_DATA);
       continue;
     }
     const meanHr = hs / hn;
     if (meanHr >= activeHr || (gn >= 10 && motion / gn > MOVING_G)) {
       series.push(ACTIVITY);
-      out.active += bucketMin;
+      out.active += span / 60;
       continue;
     }
-    const v = stressValue(meanHr, beats.length >= 20 ? hrvRmssd(beats) : null, restingHr, baselineHrv);
+    const v = stressValue(meanHr, hrvRmssd(beats), restingHr, baselineHrv);
     series.push(v);
-    out[stressLevel(v)] += bucketMin;
+    out[stressLevel(v)] += span / 60;
     sum += v;
     n++;
   }

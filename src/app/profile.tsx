@@ -50,21 +50,22 @@ export default function ProfileScreen() {
     sex: profile.sex,
   });
   const [saving, setSaving] = useState(false);
-  const num = (s: string, fallback: number) => {
+  /** Parsed value inside [min, max], else the previous one (calories and zones depend on it). */
+  const num = (s: string, fallback: number, min: number, max: number) => {
     const v = parseFloat(s.replace(',', '.'));
-    return Number.isFinite(v) && v > 0 ? v : fallback;
+    return Number.isFinite(v) && v >= min && v <= max ? v : fallback;
   };
 
   const save = async () => {
     setSaving(true);
     const next: Profile = {
       name: p.name.trim(),
-      age: Math.round(num(p.age, profile.age)),
+      age: Math.round(num(p.age, profile.age, 10, 100)),
       sex: p.sex,
-      weightKg: num(p.weightKg, profile.weightKg),
-      heightCm: num(p.heightCm, profile.heightCm),
-      sleepNeedHours: Math.min(11, Math.max(5, num(p.sleepNeedHours, profile.sleepNeedHours))),
-      maxHrOverride: p.maxHrOverride ? Math.round(num(p.maxHrOverride, 0)) || undefined : undefined,
+      weightKg: num(p.weightKg, profile.weightKg, 25, 300),
+      heightCm: num(p.heightCm, profile.heightCm, 100, 250),
+      sleepNeedHours: num(p.sleepNeedHours, profile.sleepNeedHours, 5, 11),
+      maxHrOverride: p.maxHrOverride ? Math.round(num(p.maxHrOverride, 0, 120, 230)) || undefined : undefined,
     };
     router.back();
     await updateProfile(next);
@@ -102,7 +103,7 @@ export default function ProfileScreen() {
           value={p.maxHrOverride}
           onChange={(maxHrOverride) => setP({ ...p, maxHrOverride })}
           suffix="bpm"
-          placeholder={String(tanakaMaxHr(num(p.age, profile.age)))}
+          placeholder={String(tanakaMaxHr(num(p.age, profile.age, 10, 100)))}
         />
       </Card>
       <Body size={12} color={C.text3}>

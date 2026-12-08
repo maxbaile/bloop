@@ -20,7 +20,8 @@ export function verifyFrame(frame: Uint8Array): FrameCheck {
   const length = u16(frame, 1)!;
   const crc8OK = crc8([frame[1], frame[2]]) === frame[3];
   let crc32OK: boolean | undefined;
-  if (length >= 7 && length + 4 <= frame.length) {
+  // Exactly header + payload + CRC32: trailing bytes would otherwise ride along unchecked.
+  if (length >= 7 && length + 4 === frame.length) {
     crc32OK = crc32(frame, 4, length) === u32(frame, length);
   }
   return { ok: crc8OK && crc32OK === true, length, crc8OK, crc32OK };

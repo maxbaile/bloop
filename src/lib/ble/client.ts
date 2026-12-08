@@ -67,7 +67,9 @@ class StrapClient {
   private writeChain: Promise<unknown> = Promise.resolve();
 
   private hrWindow: { t: number; v: number }[] = [];
-  private rrWindow: number[] = [];
+  /** Last live beats (HR-anchored, `gap` where one was dropped); emptied on every disconnect. */
+  private rrWindow: RRSample[] = [];
+  private liveGap = false;
   private liveHr: HRSample[] = [];
   private liveRr: RRSample[] = [];
   /** Live HR of the last ~70 min, for the smart-alarm wake window. */
@@ -251,9 +253,24 @@ class StrapClient {
   private burstTick() {
     if (this.bursts.left <= 0 || Date.now() < this.bursts.at) return;
     this.bursts = { left: this.bursts.left - 1, at: Date.now() + 20_000 };
+    const last = this.bursts.left === 0;
     this.send(Cmd.RUN_HAPTICS_PATTERN, hapticsPayload(2, 3), true)
       .then(() => this.send(Cmd.RUN_ALARM, [0x01], true))
+      .then(() => (last ? this.rearmBackup() : undefined))
       .catch(() => undefined);
+  }
+
+  /**
+   * RUN_ALARM may consume the strap's stored alarm: after a smart wake, store the planned wake
+   * time again, so the backup still rings if the user falls back asleep (dropped when they open the app).
+   */
+  private async rearmBackup() {
+    const at = getState().alarmArmed;
+    if (at === null || at * 1000 <= Date.now()) return;
+    await new Promise((r) => setTimeout(r, 3000));
+    await this.send(Cmd.SET_ALARM_TIME, setAlarmPayload(at), true);
+    await this.send(Cmd.GET_ALARM_TIME, [0x01]);
+    log(`Alarme de secours reprogrammée à ${clockText(at)}`);
   }
 
   /** The user is up (opened the app after a smart wake): drop the backup alarm, arm tomorrow's. */
@@ -352,7 +369,9 @@ class StrapClient {
     if (this.idleTimer) clearTimeout(this.idleTimer);
     this.periodic = this.keepAlive = this.liveFlushTimer = this.idleTimer = null;
     this.hrWindow = [];
-    setState({ syncing: null });
+    this.rrWindow = [];
+    this.liveGap = false;
+    setState({ syncing: null, liveHrv: null });
   }
 
   private onNotify(channel: Channel, bytes: Uint8Array) {
@@ -367,7 +386,10 @@ class StrapClient {
     // (0004) and the offload stream (0005); a shared buffer splices them mid-frame and both fail CRC.
     for (const frame of this.reassemblerFor(channel).feed(bytes)) {
       const p = parseFrame(frame);
-      if (!p) continue;
+      if (!p) {
+        if (channel === 'data' && this.backfill.active) this.backfill.markCorrupt();
+        continue;
+      }
       this.route(p, channel);
       if (p.kind === 'realtime' && this.realtimeSamples.length < 40) {
         this.realtimeSamples.push(hex(frame));
@@ -457,9 +479,11 @@ class StrapClient {
     const ts = Math.floor(now / 1000);
     this.hrWindow.push({ t: now, v: hr });
     this.hrWindow = this.hrWindow.filter((s) => now - s.t <= 10_000).slice(-40);
-    const kept = anchorLive(rr, hr);
-    if (rr.length) countLiveRr(rr.length, kept.length);
-    this.rrWindow = [...this.rrWindow, ...kept].slice(-90);
+    const { beats, endsDropped } = anchorLive(rr, hr, ts, this.liveGap);
+    this.liveGap = endsDropped;
+    if (rr.length) countLiveRr(rr.length, beats.length);
+    // Two minutes at most: live HRV never spans an old stretch of beats.
+    this.rrWindow = [...this.rrWindow.filter((b) => b.ts > ts - 120), ...beats].slice(-90);
     this.liveHr.push({ ts, bpm: hr });
     this.nightHr.push({ ts, bpm: hr });
     // Smart alarm runs off the beat stream, not timers: iOS may freeze JS timers in the

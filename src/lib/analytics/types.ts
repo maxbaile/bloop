@@ -2,7 +2,8 @@ import type { StressDay } from './stress';
 
 /** Unix seconds everywhere. */
 export type HRSample = { ts: number; bpm: number };
-export type RRSample = { ts: number; ms: number };
+/** `gap`: this beat does not directly follow the previous one (a beat between them was removed). */
+export type RRSample = { ts: number; ms: number; gap?: boolean };
 export type GravitySample = { ts: number; x: number; y: number; z: number };
 /** Raw WHOOP 4.0 skin-temperature register (not °C, see vitals.ts). */
 export type SkinSample = { ts: number; raw: number };

@@ -5,7 +5,7 @@
  * is asleep, out of range or Bloop is killed. On top of that, while the phone stays connected,
  * Bloop watches live heart rate in the wake window before it: a rise from the night's floor marks
  * light sleep / REM / a brief arousal, the easiest moments to wake, and Bloop buzzes the strap
- * right then (and moves the firmware alarm to the next morning).
+ * right then. The firmware alarm stays set at the wake time as a backup until the app is opened.
  */
 import type { HRSample } from '@/lib/analytics/types';
 

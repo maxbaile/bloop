@@ -144,7 +144,7 @@ export async function refreshBedtime() {
   if (wake === null || wake - now > 20 * 3600) return;
   const today = todayKey();
   const [m] = await loadDays(await openDb('bloop.db'), today, today);
-  const need = sleepNeedMinutes(profile, m ? { ...m } : undefined, 0);
+  const need = sleepNeedMinutes(profile, m ? { ...m } : undefined);
   const at = bedtimeFor(wake, need) - BEDTIME_LEAD_MIN * 60;
   if (at > now + 60) await post(bedtimeMessage(wake, need), at, ID.bedtime);
 }

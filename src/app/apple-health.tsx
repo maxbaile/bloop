@@ -15,7 +15,6 @@ const TYPES: { key: string; icon: SFSymbol; title: string; sub: string }[] = [
   { key: 'sleep', icon: 'bed.double.fill', title: 'Sommeil', sub: 'Au lit, éveil, léger, profond, paradoxal' },
   { key: 'workout', icon: 'figure.run', title: 'Séances', sub: 'Activités détectées, avec calories' },
   { key: 'restingHeartRate', icon: 'heart', title: 'FC au repos', sub: 'Une valeur par nuit' },
-  { key: 'hrv', icon: 'waveform.path.ecg', title: 'Variabilité cardiaque', sub: 'RMSSD de la nuit (Santé l’affiche comme VRC)' },
   { key: 'respiratoryRate', icon: 'lungs.fill', title: 'Fréquence respiratoire', sub: 'Une valeur par nuit' },
 ];
 

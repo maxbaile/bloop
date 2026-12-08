@@ -64,7 +64,7 @@ export type Parsed =
       endData?: number[];
     }
   | { kind: 'log'; text: string }
-  | { kind: 'other'; type: number };
+  | { kind: 'other'; type: number; /** Whole frame, for history records we can't decode (kept raw). */ raw?: Uint8Array };
 
 /** Type-47 layouts by version byte. `biometric` carries the DSP block (gravity, raw ADCs). */
 const HIST_LAYOUT: Record<number, 'biometric' | 'generic'> = {
@@ -76,7 +76,8 @@ const HIST_LAYOUT: Record<number, 'biometric' | 'generic'> = {
 };
 
 function rrList(frame: Uint8Array, countOff: number, firstOff: number, max = 4): number[] {
-  const n = Math.min(u8(frame, countOff) ?? 0, max);
+  // Never more slots than the payload actually holds.
+  const n = Math.min(u8(frame, countOff) ?? 0, max, Math.max(0, Math.floor((frame.length - firstOff) / 2)));
   const out: number[] = [];
   for (let i = 0; i < n; i++) {
     const v = u16(frame, firstOff + i * 2);
@@ -89,15 +90,18 @@ function rrList(frame: Uint8Array, countOff: number, firstOff: number, max = 4):
 /** Plausible unix seconds for strap timestamps (2020 → 2030). */
 const isUnix = (v: number) => v >= 1_577_836_800 && v <= 1_893_456_000;
 
-export function parseFrame(frame: Uint8Array): Parsed | null {
-  const check = verifyFrame(frame);
+export function parseFrame(full: Uint8Array): Parsed | null {
+  const check = verifyFrame(full);
   // CRC32 is the protocol's only payload integrity check: never act on a frame that fails it.
   if (!check.ok || check.length === undefined) return null;
   const length = check.length;
+  // Every field read is bounded to the payload: a short frame must never read its CRC as data.
+  const frame = full.subarray(0, length);
   const type = frame[4];
 
   switch (type) {
     case PacketType.REALTIME_DATA:
+      if (frame.length < 14) return { kind: 'other', type };
       return {
         kind: 'realtime',
         deviceTs: u32(frame, 6) ?? 0,
@@ -109,7 +113,8 @@ export function parseFrame(frame: Uint8Array): Parsed | null {
       const version = frame[5];
       const layout = HIST_LAYOUT[version];
       const unix = u32(frame, 11);
-      if (!layout || unix === undefined) return { kind: 'other', type };
+      // Unknown layout or too short to hold HR and the R-R count: not decodable, kept raw.
+      if (!layout || unix === undefined || frame.length < 23) return { kind: 'other', type, raw: full };
       const rec: Extract<Parsed, { kind: 'historical' }> = {
         kind: 'historical',
         version,

@@ -42,13 +42,13 @@ export type DayResult = {
 
 const LOOKBACK = 12 * 3600;
 
-export function sleepNeedMinutes(profile: Profile, prev: DayHistory | undefined, napMinutes: number): number {
+export function sleepNeedMinutes(profile: Profile, prev: DayHistory | undefined): number {
   let need = profile.sleepNeedHours * 60;
   if (prev?.strain != null && prev.strain > 10) need += Math.min(45, (prev.strain - 10) * 5);
   if (prev?.sleepNeed != null && prev.sleepMinutes != null) {
     need += Math.min(60, Math.max(0, 0.3 * (prev.sleepNeed - prev.sleepMinutes)));
   }
-  return Math.round(need - Math.min(napMinutes, 60) * 0.5);
+  return Math.round(need);
 }
 
 export function analyzeDay(input: DayInput): DayResult {
@@ -73,7 +73,7 @@ export function analyzeDay(input: DayInput): DayResult {
   const napMinutes = sleeps.filter((s) => s.isNap).reduce((m, s) => m + s.asleep, 0);
 
   const prev = history[history.length - 1];
-  const sleepNeed = main ? sleepNeedMinutes(profile, prev, napMinutes) : null;
+  const sleepNeed = main ? sleepNeedMinutes(profile, prev) : null;
   const sleepPerformance = main && sleepNeed ? Math.min(1, (main.asleep + napMinutes) / sleepNeed) : null;
 
   const hrvBaseline = rollingBaseline(
