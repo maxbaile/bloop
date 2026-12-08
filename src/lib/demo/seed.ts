@@ -7,11 +7,34 @@ import { window } from '@/lib/analytics/stats';
 import { effectiveMaxHr } from '@/lib/analytics/strain';
 import type { HRSample, Profile } from '@/lib/analytics/types';
 import { dayKey } from '@/lib/dates';
-import { insertStreams, kvSet, saveDay, wipe, type DB } from '@/lib/db/database';
+import { JOURNAL_QUESTIONS } from '@/lib/analytics/journal';
+import { insertStreams, kvSet, saveDay, setJournal, wipe, type DB } from '@/lib/db/database';
 
 import { planDays, simulate } from './simulate';
 
 const DAYS = 14;
+
+/** Demo journal: behaviours loosely tied to the day's Recovery, so the impact view has a story. */
+const JOURNAL_EFFECT: Record<string, number> = {
+  alcohol: -1,
+  caffeine_late: -0.6,
+  late_meal: -0.6,
+  screens: -0.8,
+  stressful_day: -0.8,
+  reading: 0.7,
+  meditation: 0.8,
+  hydrated: 0.6,
+};
+
+function rng(seed: number) {
+  let a = seed;
+  return () => {
+    a = (a + 0x6d2b79f5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
 
 function perMinute(hr: HRSample[]): HRSample[] {
   const out: HRSample[] = [];
@@ -64,6 +87,14 @@ export async function seedDemo(db: DB, profile: Profile, onProgress?: (done: num
       history,
     });
     await saveDay(db, metrics, sleeps, workouts);
+    if (i < plan.length - 1) {
+      const rand = rng(77 + i);
+      const r = ((metrics.recovery ?? 50) - 50) / 50;
+      for (const q of JOURNAL_QUESTIONS) {
+        const p = Math.max(0.05, Math.min(0.95, 0.4 + 0.45 * (JOURNAL_EFFECT[q.key] ?? 0) * r));
+        await setJournal(db, day, q.key, rand() < p ? 1 : 0);
+      }
+    }
     await insertStreams(db, { hr: perMinute(window(streams.hr, d.bedtime - 3600, d.dayStart + 86400)) });
     history.push({
       day,

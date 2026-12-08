@@ -6,10 +6,13 @@ import Animated, { useAnimatedStyle, useSharedValue, withSequence, withTiming } 
 import { HrLine } from '@/components/charts';
 import { Body, Label, Num } from '@/components/text';
 import { Button, Card, Icon, Screen, Section } from '@/components/ui';
+import { STRESS_COLOR, STRESS_LABEL } from '@/components/stress';
+import { useDay } from '@/hooks/use-day';
+import { stressLevel, stressValue } from '@/lib/analytics/stress';
 import { effectiveMaxHr } from '@/lib/analytics/strain';
 import type { HRSample } from '@/lib/analytics/types';
 import { strap } from '@/lib/ble/client';
-import { ago } from '@/lib/dates';
+import { ago, todayKey } from '@/lib/dates';
 import { useApp } from '@/lib/store';
 import { C, S } from '@/theme';
 
@@ -82,6 +85,14 @@ export default function Live() {
   }, [hr, scale]);
   const pulse = useAnimatedStyle(() => ({ transform: [{ scale: scale.value }] }));
 
+  // Instant stress vs the user's resting baseline (30-day means, else today's night).
+  const { data: today } = useDay(todayKey());
+  const rhr = today?.avg30.restingHr ?? today?.metrics?.restingHr ?? null;
+  const hrvBase = today?.avg30.hrv ?? today?.metrics?.hrv ?? null;
+  const hrv = mode === 'demo' ? 58 : liveHrv;
+  const stress = hr && rhr && zone < 3 ? stressValue(hr, hrv, rhr, hrvBase) : null;
+  const stressColor = stress === null ? C.text3 : STRESS_COLOR[stressLevel(stress)];
+
   const now = trace.now;
   const connected = mode === 'demo' || conn === 'connected';
 
@@ -132,6 +143,17 @@ export default function Live() {
             RMSSD · ms
           </Label>
         </Card>
+        <View style={{ flex: 1 }}>
+          <Card style={{ gap: 2 }} onPress={() => router.push('/stress')}>
+            <Label size={12}>Stress</Label>
+            <Num size={30} color={stressColor}>
+              {stress === null ? '—' : stress.toFixed(1)}
+            </Num>
+            <Label size={11} color={stress === null ? C.text3 : stressColor}>
+              {stress === null ? (zone >= 3 ? 'Effort en cours' : 'Base en calcul') : STRESS_LABEL[stressLevel(stress)]}
+            </Label>
+          </Card>
+        </View>
         <Card style={{ flex: 1, gap: 2 }}>
           <Label size={12}>Batterie</Label>
           <Num size={30}>{mode === 'demo' ? '82%' : battery != null ? `${battery}%` : '—'}</Num>
@@ -165,7 +187,7 @@ export default function Live() {
                   />
                 </View>
                 <View style={{ flex: 1 }}>
-                  <Button title="Faire vibrer" icon="waveform" kind="secondary" disabled={conn !== 'connected'} onPress={() => strap.buzz()} />
+                  <Button title="Faire vibrer" icon="waveform" kind="secondary" disabled={conn !== 'connected'} onPress={() => strap.buzz(1)} />
                 </View>
               </View>
             </Card>

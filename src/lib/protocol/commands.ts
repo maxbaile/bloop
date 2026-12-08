@@ -58,9 +58,13 @@ export function setClockPayload(nowSec = Math.floor(Date.now() / 1000)): number[
   return [...u32leBytes(nowSec), 0, 0, 0, 0, 0];
 }
 
-/** SET_ALARM_TIME payload: [0x01][epoch u32 LE][0x00, 0x00]. */
+/**
+ * SET_ALARM_TIME payload for WHOOP 4.0: [0x01][epoch u32 LE][subseconds u16 = 0][0x00, 0x00].
+ * The working request observed on 41.17.x carries 9 bytes: the 7-byte body plus two zero bytes
+ * the firmware does not evaluate (documented by NOOP). The strap rejects a time in the past.
+ */
 export function setAlarmPayload(epochSec: number): number[] {
-  return [0x01, ...u32leBytes(epochSec), 0x00, 0x00];
+  return [0x01, ...u32leBytes(epochSec), 0x00, 0x00, 0x00, 0x00];
 }
 
 /** RUN_HAPTICS_PATTERN payload: [patternId, loops, 0, 0, 0]. */

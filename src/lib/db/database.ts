@@ -8,7 +8,7 @@ import type { DayMetrics, GravitySample, HRSample, RRSample, SleepSession, Worko
 
 export type DB = SQLite.SQLiteDatabase;
 
-const SCHEMA_VERSION = 1;
+const SCHEMA_VERSION = 2;
 
 const MIGRATION_1 = `
 PRAGMA journal_mode = WAL;
@@ -25,6 +25,12 @@ CREATE INDEX IF NOT EXISTS workout_day ON workout(day);
 CREATE TABLE IF NOT EXISTS kv (key TEXT PRIMARY KEY NOT NULL, value TEXT NOT NULL);
 `;
 
+const MIGRATION_2 = `
+CREATE TABLE IF NOT EXISTS journal (day TEXT NOT NULL, key TEXT NOT NULL, value INTEGER NOT NULL, PRIMARY KEY (day, key)) WITHOUT ROWID;
+`;
+
+const MIGRATIONS = [MIGRATION_1, MIGRATION_2];
+
 const cache = new Map<string, Promise<DB>>();
 
 export function openDb(name: 'bloop.db' | 'bloop-demo.db'): Promise<DB> {
@@ -33,10 +39,9 @@ export function openDb(name: 'bloop.db' | 'bloop-demo.db'): Promise<DB> {
     p = (async () => {
       const db = await SQLite.openDatabaseAsync(name);
       const row = await db.getFirstAsync<{ user_version: number }>('PRAGMA user_version');
-      if ((row?.user_version ?? 0) < SCHEMA_VERSION) {
-        await db.execAsync(MIGRATION_1);
-        await db.execAsync(`PRAGMA user_version = ${SCHEMA_VERSION}`);
-      }
+      const from = row?.user_version ?? 0;
+      for (let v = from; v < SCHEMA_VERSION; v++) await db.execAsync(MIGRATIONS[v]);
+      if (from < SCHEMA_VERSION) await db.execAsync(`PRAGMA user_version = ${SCHEMA_VERSION}`);
       return db;
     })();
     cache.set(name, p);
@@ -158,6 +163,22 @@ export async function kvSet(db: DB, key: string, value: unknown) {
 
 export async function wipe(db: DB) {
   await db.execAsync(
-    'DELETE FROM hr; DELETE FROM rr; DELETE FROM gravity; DELETE FROM battery; DELETE FROM event; DELETE FROM day_metric; DELETE FROM sleep_session; DELETE FROM workout;',
+    'DELETE FROM hr; DELETE FROM rr; DELETE FROM gravity; DELETE FROM battery; DELETE FROM event; DELETE FROM day_metric; DELETE FROM sleep_session; DELETE FROM workout; DELETE FROM journal;',
   );
+}
+
+// ── Journal ──────────────────────────────────────────────────────────────────
+
+export async function journalFor(db: DB, day: string): Promise<Record<string, 0 | 1>> {
+  const rows = await db.getAllAsync<{ key: string; value: 0 | 1 }>('SELECT key, value FROM journal WHERE day = ?', day);
+  return Object.fromEntries(rows.map((r) => [r.key, r.value]));
+}
+
+export async function setJournal(db: DB, day: string, key: string, value: 0 | 1 | null) {
+  if (value === null) await db.runAsync('DELETE FROM journal WHERE day = ? AND key = ?', day, key);
+  else await db.runAsync('INSERT OR REPLACE INTO journal (day, key, value) VALUES (?, ?, ?)', day, key, value);
+}
+
+export async function allJournal(db: DB): Promise<{ day: string; key: string; value: 0 | 1 }[]> {
+  return db.getAllAsync('SELECT day, key, value FROM journal ORDER BY day');
 }

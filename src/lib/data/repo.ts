@@ -3,6 +3,7 @@
  * and drives recomputation.
  */
 import type { Profile } from '@/lib/analytics/types';
+import { DEFAULT_ALARM, type AlarmSettings } from '@/lib/alarm';
 import { addDays, dayKeyOfTs, todayKey } from '@/lib/dates';
 import { kvGet, kvSet, oldestHrTs, openDb, type DB } from '@/lib/db/database';
 import { seedDemo } from '@/lib/demo/seed';
@@ -16,17 +17,28 @@ const settingsDb = () => openDb('bloop.db');
 export const currentDb = (): Promise<DB> =>
   openDb(getState().mode === 'demo' ? 'bloop-demo.db' : 'bloop.db');
 
-type Settings = { mode: Mode; profile: Profile; device: { id: string; name: string } | null; lastSync: number | null };
+type Settings = {
+  mode: Mode;
+  profile: Profile;
+  device: { id: string; name: string } | null;
+  lastSync: number | null;
+  alarm: AlarmSettings;
+  alarmArmed: number | null;
+};
 
 export async function loadSettings(): Promise<Partial<Settings>> {
   const db = await settingsDb();
-  const [mode, profile, device, lastSync] = await Promise.all([
+  const [mode, profile, device, lastSync, alarm, alarmArmed] = await Promise.all([
     kvGet<Mode>(db, 'mode'),
     kvGet<Profile>(db, 'profile'),
     kvGet<Settings['device']>(db, 'device'),
     kvGet<number>(db, 'lastSync'),
+    kvGet<AlarmSettings>(db, 'alarm'),
+    kvGet<number>(db, 'alarmArmed'),
   ]);
   return {
+    alarm: { ...DEFAULT_ALARM, ...alarm },
+    alarmArmed,
     ...(mode ? { mode } : {}),
     ...(profile ? { profile: { ...getState().profile, ...profile } } : {}),
     device,
@@ -37,6 +49,9 @@ export async function loadSettings(): Promise<Partial<Settings>> {
 export async function saveSetting<K extends keyof Settings>(key: K, value: Settings[K]) {
   await kvSet(await settingsDb(), key, value);
 }
+
+/** Bump when the demo gains data (2: stress + journal). */
+const DEMO_SEED_VERSION = 2;
 
 let recomputing: Promise<void> | null = null;
 
@@ -71,11 +86,13 @@ export async function recompute(fromDay?: string) {
 export async function ensureDemoSeeded(force = false) {
   const db = await openDb('bloop-demo.db');
   const seededAt = await kvGet<number>(db, 'seededAt');
-  // Re-seed when stale so "today" always has fresh data.
-  if (!force && seededAt && todayKey() === dayKeyOfTs(seededAt)) return;
+  const version = await kvGet<number>(db, 'seedVersion');
+  // Re-seed when stale so "today" always has fresh data, or when the demo gained new data.
+  if (!force && seededAt && todayKey() === dayKeyOfTs(seededAt) && version === DEMO_SEED_VERSION) return;
   await seedDemo(db, getState().profile, (done, total) =>
     setState({ recompute: done < total ? { done, total } : null }),
   );
+  await kvSet(db, 'seedVersion', DEMO_SEED_VERSION);
   bumpData();
 }
 

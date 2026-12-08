@@ -5,9 +5,13 @@ import { Pressable, useWindowDimensions, View } from 'react-native';
 import { GestureDetector, usePanGesture } from 'react-native-gesture-handler';
 
 import { Ring } from '@/components/ring';
+import { STRESS_COLOR, STRESS_LABEL, StressChart, stressNow } from '@/components/stress';
 import { Body, Label, Num } from '@/components/text';
 import { Card, Empty, Icon, Pill, Screen, Section, StatRow } from '@/components/ui';
 import { useDay } from '@/hooks/use-day';
+import { formatAlarm } from '@/lib/alarm';
+import { JOURNAL_QUESTIONS } from '@/lib/analytics/journal';
+import { stressLevel } from '@/lib/analytics/stress';
 import { addDays, ago, clock, dayTitle, hm, todayKey } from '@/lib/dates';
 import { useApp } from '@/lib/store';
 import { C, recoveryColor, S } from '@/theme';
@@ -36,7 +40,8 @@ export default function Home() {
   });
 
   const dial = Math.min(118, (width - S.lg * 2 - S.lg * 2) / 3);
-  const open = (path: '/sleep' | '/recovery' | '/strain') => router.push({ pathname: path, params: { day } });
+  const open = (path: '/sleep' | '/recovery' | '/strain' | '/stress' | '/journal') =>
+    router.push({ pathname: path, params: { day } });
 
   const usual = (v: number | null | undefined, avg: number | undefined, fmt: (x: number) => string) =>
     v != null && avg ? { value: fmt(avg), delta: (v - avg) / avg } : null;
@@ -89,6 +94,20 @@ export default function Home() {
       )}
 
       {isToday && <StrapStatus />}
+
+      <StressCard day={day} stress={m?.stress} width={width} onPress={() => open('/stress')} />
+
+      <View style={{ flexDirection: 'row', gap: S.md }}>
+        <MiniCard
+          icon="book.closed.fill"
+          color={C.green}
+          title="Journal"
+          value={data?.journal ? `${data.journal}/${JOURNAL_QUESTIONS.length}` : 'À remplir'}
+          sub={data?.journal ? 'réponses' : '30 secondes'}
+          onPress={() => open('/journal')}
+        />
+        <AlarmCard />
+      </View>
 
       <Section title="Activités du jour">
         {!data?.sleep && (data?.workouts.length ?? 0) === 0 && (
@@ -309,5 +328,87 @@ function StrapStatus() {
         </View>
       )}
     </Card>
+  );
+}
+
+function StressCard({
+  day,
+  stress,
+  width,
+  onPress,
+}: {
+  day: string;
+  stress: Parameters<typeof stressNow>[0];
+  width: number;
+  onPress: () => void;
+}) {
+  const value = stressNow(stress, day);
+  const level = value === null ? null : stressLevel(value);
+  const color = level ? STRESS_COLOR[level] : C.text3;
+  return (
+    <Card onPress={onPress} style={{ flexDirection: 'row', alignItems: 'center', gap: S.lg }}>
+      <View style={{ gap: 2, minWidth: 92 }}>
+        <Label size={12} color={C.text2}>
+          Stress
+        </Label>
+        <Num size={34} color={color}>
+          {value === null ? '—' : value.toFixed(1)}
+        </Num>
+        <Label size={12} color={color}>
+          {level ? STRESS_LABEL[level] : 'Pas de mesure'}
+        </Label>
+      </View>
+      <View style={{ flex: 1 }}>
+        {stress ? <StressChart stress={stress} width={width - S.lg * 4 - 92 - S.lg} height={56} axis={false} /> : null}
+      </View>
+      <Icon name="chevron.right" size={12} color={C.text3} />
+    </Card>
+  );
+}
+
+function MiniCard({
+  icon,
+  color,
+  title,
+  value,
+  sub,
+  onPress,
+}: {
+  icon: Parameters<typeof Icon>[0]['name'];
+  color: string;
+  title: string;
+  value: string;
+  sub: string;
+  onPress: () => void;
+}) {
+  return (
+    <View style={{ flex: 1 }}>
+      <Card onPress={onPress} style={{ gap: 6 }}>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+          <Icon name={icon} color={color} size={14} />
+          <Label size={12} color={C.text2}>
+            {title}
+          </Label>
+        </View>
+        <Num size={26}>{value}</Num>
+        <Label size={11} color={C.text3}>
+          {sub}
+        </Label>
+      </Card>
+    </View>
+  );
+}
+
+function AlarmCard() {
+  const alarm = useApp((s) => s.alarm);
+  return (
+    <MiniCard
+      icon="alarm.fill"
+      color={C.rem}
+      title="Réveil"
+      value={alarm.enabled ? formatAlarm(alarm) : 'Off'}
+      sub={alarm.enabled ? (alarm.window ? `fenêtre ${alarm.window} min` : 'heure exacte') : 'réveil intelligent'}
+      onPress={() => router.push('/alarm')}
+    />
   );
 }

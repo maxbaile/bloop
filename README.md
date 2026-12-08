@@ -51,6 +51,18 @@ Flux : bracelet → `WhoopBle` (octets base64) → `Reassembler` → `parseFrame
 | Recovery | z-scores vs ta base 30 j : VFC 60 %, FC repos 20 %, sommeil 15 % → logistique 0–100. Calibrage 4 nuits |
 | Strain | TRIMP d'Edwards sur %FC de réserve (+ activité légère), échelle log 0–21 |
 | Calories | Keytel (2005) à l'effort, Mifflin–St Jeor au repos |
+| Stress (0–3) | Par tranche de 5 min : FC vs FC de repos (+12 bpm ≈ 1) et VFC vs ta base (log₂, moitié ≈ 1,5), hors mouvement et effort (> 50 % FC de réserve). Nécessite au moins une nuit |
+| Journal | Écart moyen de Recovery entre jours « oui » et « non » pour chaque comportement, dès 3 réponses de chaque côté |
+
+## Réveil intelligent
+
+L'alarme **du bracelet** (`SET_ALARM_TIME`, corps de 9 octets sur le 4.0) est programmée à l'heure de réveil : elle vibre
+même si le téléphone est loin ou l'app fermée. Sur un vrai bracelet (41.17.4.0), la relecture `GET_ALARM_TIME` renvoie
+l'heure programmée et l'exécution se signale par l'événement 100 (fin de vibration) environ 24 s après.
+
+Tant que le téléphone reste connecté, Bloop surveille la FC dans la fenêtre choisie (15 à 45 min avant) : quand la FC
+médiane des 3 dernières minutes dépasse de 10 % le plancher de la dernière heure (sommeil léger, paradoxal, micro-éveil),
+il fait vibrer le bracelet tout de suite. L'alarme du bracelet reste en secours jusqu'à ce que tu ouvres l'app.
 
 SpO₂, température cutanée et fréquence respiratoire arrivent en valeurs ADC brutes. Leur conversion n'est pas publique,
 donc elles sont décodées mais pas encore affichées.
@@ -66,4 +78,5 @@ bun tools/decode-capture.ts capture.jsonl
 ## Crédits
 
 Protocole documenté par la communauté : `johnmiddleton12/my-whoop` (4.0), `b-nnett/goose` (5.0), NOOP.
-Ces dépôts n'ont pas de licence : Bloop est une réécriture indépendante à partir des faits du protocole et des méthodes publiées.
+NOOP est sous licence PolyForm Noncommercial 1.0.0. Bloop ne reprend pas son code : c'est une réécriture indépendante
+à partir des faits du protocole (documentés et vérifiés sur un vrai bracelet) et de méthodes scientifiques publiées.

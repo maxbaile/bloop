@@ -5,6 +5,7 @@ import { Alert, Pressable, View } from 'react-native';
 import { Body, Label, Num } from '@/components/text';
 import { Card, Icon, Screen, Section } from '@/components/ui';
 import { effectiveMaxHr } from '@/lib/analytics/strain';
+import { formatAlarm } from '@/lib/alarm';
 import { ago } from '@/lib/dates';
 import { ensureDemoSeeded, recompute, setMode } from '@/lib/data/repo';
 import { strap } from '@/lib/ble/client';
@@ -61,6 +62,7 @@ export default function More() {
   const firmware = useApp((s) => s.firmware);
   const lastSync = useApp((s) => s.lastSync);
   const logs = useApp((s) => s.logs);
+  const alarm = useApp((s) => s.alarm);
   const [showLogs, setShowLogs] = useState(false);
 
   const switchMode = () => {
@@ -94,6 +96,19 @@ export default function More() {
         </View>
         <Icon name="chevron.right" size={12} color={C.text3} />
       </Card>
+
+      <Section title="Outils">
+        <Card style={{ paddingVertical: 0 }}>
+          <Row
+            icon="alarm.fill"
+            title="Réveil intelligent"
+            value={alarm.enabled ? formatAlarm(alarm) : 'Désactivé'}
+            onPress={() => router.push('/alarm')}
+          />
+          <Row icon="book.closed.fill" title="Journal" onPress={() => router.push('/journal')} />
+          <Row icon="bolt.heart.fill" title="Stress" onPress={() => router.push('/stress')} last />
+        </Card>
+      </Section>
 
       <Section title="Bracelet">
         <Card style={{ paddingVertical: 0 }}>

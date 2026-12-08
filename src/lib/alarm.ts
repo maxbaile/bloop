@@ -1,0 +1,56 @@
+/**
+ * Smart alarm.
+ *
+ * The strap's own firmware alarm is armed at the latest wake time, so it buzzes even if the phone
+ * is asleep, out of range or Bloop is killed. On top of that, while the phone stays connected,
+ * Bloop watches live heart rate in the wake window before it: a rise from the night's floor marks
+ * light sleep / REM / a brief arousal, the easiest moments to wake, and Bloop buzzes the strap
+ * right then (and moves the firmware alarm to the next morning).
+ */
+import type { HRSample } from '@/lib/analytics/types';
+
+export type AlarmSettings = {
+  enabled: boolean;
+  hour: number;
+  minute: number;
+  /** Minutes before the wake time during which Bloop may wake you earlier; 0 = exact time only. */
+  window: number;
+  /** Active weekdays, index 0 = Sunday. */
+  days: boolean[];
+};
+
+export const DEFAULT_ALARM: AlarmSettings = {
+  enabled: false,
+  hour: 7,
+  minute: 0,
+  window: 30,
+  days: [true, true, true, true, true, true, true],
+};
+
+/** Next wake instant (unix seconds) strictly after `now` + 1 min, or null if no day is active. */
+export function nextWake(s: AlarmSettings, now = new Date()): number | null {
+  if (!s.enabled || !s.days.some(Boolean)) return null;
+  for (let i = 0; i < 8; i++) {
+    const d = new Date(now.getFullYear(), now.getMonth(), now.getDate() + i, s.hour, s.minute, 0, 0);
+    if (s.days[d.getDay()] && d.getTime() > now.getTime() + 60_000) return Math.floor(d.getTime() / 1000);
+  }
+  return null;
+}
+
+/**
+ * Inside the wake window, is now a good moment to wake? True when the last 3 minutes of heart
+ * rate sit clearly above the night's floor (10th percentile of the last hour): light sleep, REM
+ * or a micro-arousal rather than deep sleep.
+ */
+export function goodMomentToWake(samples: HRSample[], now: number): boolean {
+  const hour = samples.filter((s) => s.ts > now - 3600 && s.ts <= now).map((s) => s.bpm);
+  const recent = samples.filter((s) => s.ts > now - 180 && s.ts <= now).map((s) => s.bpm);
+  if (hour.length < 300 || recent.length < 60) return false; // not enough live data: wait for the firmware alarm
+  const sorted = [...hour].sort((a, b) => a - b);
+  const floor = sorted[Math.floor(sorted.length * 0.1)];
+  const recentMedian = [...recent].sort((a, b) => a - b)[recent.length >> 1];
+  return recentMedian >= floor * 1.1 && recentMedian >= floor + 5;
+}
+
+export const formatAlarm = (s: Pick<AlarmSettings, 'hour' | 'minute'>) =>
+  `${String(s.hour).padStart(2, '0')}:${String(s.minute).padStart(2, '0')}`;

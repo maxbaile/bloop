@@ -1,0 +1,117 @@
+/**
+ * Stress, 0–3 (Whoop-style scale): how far the autonomic state sits from the user's own resting
+ * baseline while NOT exercising.
+ *
+ *   heart-rate term  (HR − resting HR) / 12 bpm      → +12 bpm ≈ 1, +24 ≈ 2, +36 ≈ 3
+ *   HRV term         log2(baseline RMSSD / RMSSD) × 1.5 → half the usual HRV ≈ 1.5
+ *
+ * Stress is the mean of both terms (HR alone when too few beats), clamped to 0–3. Buckets where the
+ * body is moving (gravity) or the heart works above 50 % of its reserve are "activity", not stress:
+ * exercise raises HR for a reason that is not stress. A heuristic, not a clinical measure.
+ */
+import { hrvRmssd } from './hrv';
+import { lowerBound } from './stats';
+import type { GravitySample, HRSample, RRSample } from './types';
+
+export const STRESS_BUCKET_S = 300;
+/** Series codes for buckets without a stress value. */
+export const NO_DATA = -1;
+export const ACTIVITY = -2;
+
+export type StressDay = {
+  /** One value per 5-min bucket from local midnight: 0–3 (1 decimal), NO_DATA or ACTIVITY. */
+  series: number[];
+  /** Mean stress over the measured, non-active buckets. */
+  avg: number | null;
+  /** Minutes in low (< 1), medium (1–2), high (≥ 2) stress and in activity. */
+  low: number;
+  medium: number;
+  high: number;
+  active: number;
+};
+
+export type StressLevel = 'low' | 'medium' | 'high';
+export const stressLevel = (v: number): StressLevel => (v < 1 ? 'low' : v < 2 ? 'medium' : 'high');
+
+/** Instant stress from a heart rate (and optional RMSSD) against the user's baseline. */
+export function stressValue(hr: number, rmssd: number | null, restingHr: number, baselineHrv: number | null): number {
+  const hrTerm = clamp((hr - restingHr) / 12);
+  const hrvTerm = rmssd && baselineHrv ? clamp(Math.log2(baselineHrv / rmssd) * 1.5) : null;
+  const v = hrvTerm === null ? hrTerm : (hrTerm + hrvTerm) / 2;
+  return Math.round(v * 10) / 10;
+}
+
+const clamp = (v: number) => Math.max(0, Math.min(3, v));
+
+/** Mean beat-to-beat gravity change above which the wearer counts as moving (g). */
+const MOVING_G = 0.06;
+
+export function stressDay(input: {
+  from: number;
+  to: number;
+  hr: HRSample[];
+  rr: RRSample[];
+  gravity: GravitySample[];
+  restingHr: number;
+  baselineHrv: number | null;
+  maxHr: number;
+}): StressDay {
+  const { from, to, hr, rr, gravity, restingHr, baselineHrv, maxHr } = input;
+  const series: number[] = [];
+  const out: StressDay = { series, avg: null, low: 0, medium: 0, high: 0, active: 0 };
+  let sum = 0;
+  let n = 0;
+  const activeHr = restingHr + 0.5 * (maxHr - restingHr);
+  const bucketMin = STRESS_BUCKET_S / 60;
+
+  let hi = lowerBound(hr, from);
+  let ri = lowerBound(rr, from);
+  let gi = lowerBound(gravity, from);
+  for (let t = from; t < to; t += STRESS_BUCKET_S) {
+    const end = Math.min(to, t + STRESS_BUCKET_S);
+    let hs = 0;
+    let hn = 0;
+    for (; hi < hr.length && hr[hi].ts < end; hi++) {
+      hs += hr[hi].bpm;
+      hn++;
+    }
+    const beats: number[] = [];
+    for (; ri < rr.length && rr[ri].ts < end; ri++) beats.push(rr[ri].ms);
+    let motion = 0;
+    let gn = 0;
+    for (; gi < gravity.length && gravity[gi].ts < end; gi++) {
+      if (gi > 0 && gravity[gi - 1].ts >= t) {
+        const a = gravity[gi - 1];
+        const b = gravity[gi];
+        motion += Math.hypot(b.x - a.x, b.y - a.y, b.z - a.z);
+        gn++;
+      }
+    }
+    if (hn < 3) {
+      series.push(NO_DATA);
+      continue;
+    }
+    const meanHr = hs / hn;
+    if (meanHr >= activeHr || (gn >= 10 && motion / gn > MOVING_G)) {
+      series.push(ACTIVITY);
+      out.active += bucketMin;
+      continue;
+    }
+    const v = stressValue(meanHr, beats.length >= 20 ? hrvRmssd(beats) : null, restingHr, baselineHrv);
+    series.push(v);
+    out[stressLevel(v)] += bucketMin;
+    sum += v;
+    n++;
+  }
+  out.avg = n ? Math.round((sum / n) * 10) / 10 : null;
+  return out;
+}
+
+/** Latest measured stress at or before `ts` within the series (for "now"). */
+export function latestStress(day: StressDay, dayStart: number, ts: number, maxAge = 1800): number | null {
+  const last = Math.min(day.series.length - 1, Math.floor((ts - dayStart) / STRESS_BUCKET_S));
+  for (let i = last; i >= 0 && ts - (dayStart + i * STRESS_BUCKET_S) <= maxAge + STRESS_BUCKET_S; i--) {
+    if (day.series[i] >= 0) return day.series[i];
+  }
+  return null;
+}

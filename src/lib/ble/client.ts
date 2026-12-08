@@ -13,14 +13,23 @@
 import { AppState as RNAppState } from 'react-native';
 
 import { WhoopBle, type Channel } from '@modules/whoop-ble';
+import { formatAlarm, goodMomentToWake, nextWake } from '@/lib/alarm';
 import { hrvRmssd } from '@/lib/analytics/hrv';
 import { median } from '@/lib/analytics/stats';
 import type { HRSample, RRSample } from '@/lib/analytics/types';
-import { dayKeyOfTs } from '@/lib/dates';
+import { clock as clockText, dayKeyOfTs } from '@/lib/dates';
 import { insertStreams, kvGet, kvSet, openDb } from '@/lib/db/database';
 import { recompute, saveSetting } from '@/lib/data/repo';
 import { fromBase64, toBase64 } from '@/lib/protocol/bytes';
-import { Cmd, cmdName, commandFrame, hapticsPayload, setClockPayload, type CmdCode } from '@/lib/protocol/commands';
+import {
+  Cmd,
+  cmdName,
+  commandFrame,
+  hapticsPayload,
+  setAlarmPayload,
+  setClockPayload,
+  type CmdCode,
+} from '@/lib/protocol/commands';
 import { Reassembler } from '@/lib/protocol/framing';
 import { parseStandardHR } from '@/lib/protocol/heart-rate';
 import { EventNum, isOffloadFrame, parseFrame, type Parsed } from '@/lib/protocol/parse';
@@ -38,6 +47,8 @@ const LIVE_FLUSH_MS = 60_000;
 type SyncTrigger = 'connect' | 'periodic' | 'strap' | 'foreground' | 'manual';
 
 const COMMAND_GAP_MS = 250;
+const SMART_WAKE_CHECK_MS = 30_000;
+const NIGHT_HR_S = 70 * 60;
 
 class StrapClient {
   private started = false;
@@ -57,6 +68,14 @@ class StrapClient {
   private rrWindow: number[] = [];
   private liveHr: HRSample[] = [];
   private liveRr: RRSample[] = [];
+  /** Live HR of the last ~70 min, for the smart-alarm wake window. */
+  private nightHr: HRSample[] = [];
+  /** Last smart-wake check (ms); checks are driven by incoming beats, see ingestHr. */
+  private lastSmartCheck = 0;
+  /** Remaining wake bursts and when the next one is due (ms). */
+  private bursts = { left: 0, at: 0 };
+  /** Wake instant already handled by a smart (early) wake; the next arming skips past it. */
+  private smartWokeFor = 0;
 
   private backfill = new Backfiller({
     persist: async (batch) => insertStreams(await openDb('bloop.db'), batch),
@@ -94,7 +113,9 @@ class StrapClient {
     ble.addListener('onLog', ({ message }) => log(message));
 
     RNAppState.addEventListener('change', (s) => {
-      if (s === 'active') this.requestSync('foreground');
+      if (s !== 'active') return;
+      this.requestSync('foreground');
+      this.onAwake();
     });
 
     ble.initialize(true);
@@ -144,9 +165,82 @@ class StrapClient {
     this.requestSync('manual');
   }
 
-  /** Make the strap buzz once ("find my strap"). */
-  buzz() {
-    this.send(Cmd.RUN_HAPTICS_PATTERN, hapticsPayload(2, 1));
+  /**
+   * Buzz the strap now. NOOP's proven WHOOP 4.0 path: preset pattern 2 (RUN_HAPTICS_PATTERN), then
+   * RUN_ALARM [1], both acknowledged. RUN_ALARM may consume the stored alarm, so re-arm after.
+   */
+  async buzz(loops = 3) {
+    if (!this.bonded) return;
+    await this.send(Cmd.RUN_HAPTICS_PATTERN, hapticsPayload(2, loops), true);
+    await this.send(Cmd.RUN_ALARM, [0x01], true);
+    setTimeout(() => this.armAlarm(), 3000);
+  }
+
+  // ── Smart alarm ────────────────────────────────────────────────────────────
+
+  /**
+   * Arm (or clear) the strap's firmware alarm for the next wake time. One slot, one shot: re-armed
+   * on every connection, after it fires, after a smart wake and whenever the settings change.
+   */
+  async armAlarm() {
+    if (!this.bonded || !this.handshakeDone) return;
+    const { alarm, alarmArmed } = getState();
+    const after = new Date(Math.max(Date.now(), (this.smartWokeFor + 60) * 1000));
+    const wake = nextWake(alarm, after);
+    const db = await openDb('bloop.db');
+    try {
+      if (wake === null) {
+        if (alarmArmed === null) return;
+        await this.send(Cmd.DISABLE_ALARM, [0x01], true);
+        log('Réveil désactivé sur le bracelet');
+      } else {
+        await this.send(Cmd.SET_ALARM_TIME, setAlarmPayload(wake), true);
+        await this.send(Cmd.GET_ALARM_TIME, [0x01]);
+        log(`Réveil programmé sur le bracelet : ${dayKeyOfTs(wake)} ${clockText(wake)}`);
+      }
+      setState({ alarmArmed: wake });
+      await kvSet(db, 'alarmArmed', wake);
+    } catch (e) {
+      log(`Réveil non programmé : ${(e as Error).message}`);
+    }
+  }
+
+  /** Test: a firmware alarm in `seconds`, then the regular one again. */
+  async testAlarm(seconds = 60) {
+    if (!this.bonded) return;
+    const at = Math.floor(Date.now() / 1000) + seconds;
+    await this.send(Cmd.SET_ALARM_TIME, setAlarmPayload(at), true);
+    await this.send(Cmd.GET_ALARM_TIME, [0x01]);
+    log(`Test du réveil : le bracelet doit vibrer à ${clockText(at)}`);
+    setTimeout(() => this.armAlarm(), (seconds + 45) * 1000);
+  }
+
+  /** In the wake window, buzz early at the first light-sleep moment (the firmware alarm stays as backup). */
+  private smartWakeTick() {
+    const { alarm, alarmArmed } = getState();
+    if (!alarm.enabled || alarm.window <= 0 || alarmArmed === null || this.smartWokeFor === alarmArmed) return;
+    const now = Math.floor(Date.now() / 1000);
+    if (now < alarmArmed - alarm.window * 60 || now >= alarmArmed - 60) return;
+    if (!goodMomentToWake(this.nightHr, now)) return;
+    this.smartWokeFor = alarmArmed;
+    log(`Réveil intelligent à ${clockText(now)} (sommeil léger), alarme de ${formatAlarm(alarm)} en secours`);
+    // Three bursts 20 s apart (one short pattern rarely wakes anyone), paced by incoming beats.
+    this.bursts = { left: 3, at: 0 };
+    this.burstTick();
+  }
+
+  private burstTick() {
+    if (this.bursts.left <= 0 || Date.now() < this.bursts.at) return;
+    this.bursts = { left: this.bursts.left - 1, at: Date.now() + 20_000 };
+    this.send(Cmd.RUN_HAPTICS_PATTERN, hapticsPayload(2, 3), true)
+      .then(() => this.send(Cmd.RUN_ALARM, [0x01], true))
+      .catch(() => undefined);
+  }
+
+  /** The user is up (opened the app after a smart wake): drop the backup alarm, arm tomorrow's. */
+  private onAwake() {
+    const armed = getState().alarmArmed;
+    if (armed !== null && this.smartWokeFor === armed) this.armAlarm();
   }
 
   // ── Native events ───────────────────────────────────────────────────────────
@@ -178,7 +272,13 @@ class StrapClient {
     this.send(Cmd.GET_DATA_RANGE);
     setTimeout(() => this.requestSync('connect'), 1500);
 
-    this.periodic = setInterval(() => this.requestSync('periodic'), PERIODIC_SYNC_S * 1000);
+    this.armAlarm();
+    this.periodic = setInterval(() => {
+      this.requestSync('periodic');
+      const armed = getState().alarmArmed;
+      if (getState().alarm.enabled && (armed === null || armed < Date.now() / 1000)) this.armAlarm();
+    }, PERIODIC_SYNC_S * 1000);
+
     this.keepAlive = setInterval(() => this.keepAliveTick(), KEEPALIVE_MS);
     this.liveFlushTimer = setInterval(() => this.flushLive(), LIVE_FLUSH_MS);
   }
@@ -260,6 +360,7 @@ class StrapClient {
   private route(p: Parsed, channel: Channel) {
     switch (p.kind) {
       case 'response':
+        if (p.raw) log(`← ${cmdName(p.cmd)} ${p.raw.map((b) => b.toString(16).padStart(2, '0')).join(' ')}`);
         if (p.batteryPct !== undefined) setState({ battery: Math.round(p.batteryPct) });
         if (p.firmware) setState({ firmware: p.firmware });
         if (p.clock !== undefined) this.onStrapClock(p.clock);
@@ -269,6 +370,18 @@ class StrapClient {
         // Events replayed from the offload (data channel) are history: they must not overwrite
         // the strap's current state (an April battery event once showed 49 % for a 71 % strap).
         if (channel !== 'event') break;
+        if (p.event !== EventNum.BATTERY_LEVEL && p.event !== EventNum.EXTENDED_BATTERY_INFORMATION) {
+          log(`Événement bracelet ${p.event}`);
+        }
+        if (p.event === EventNum.ALARM_FIRED || p.event === EventNum.HAPTICS_TERMINATED) {
+          // WHOOP 4.0 reports a fired alarm as "haptics terminated" (event 100) once the buzz ends.
+          const armed = getState().alarmArmed;
+          const now = Date.now() / 1000;
+          if (armed !== null && now >= armed && now - armed < 600) {
+            log('Réveil : le bracelet a vibré');
+            setTimeout(() => this.armAlarm(), 5000);
+          }
+        }
         if (p.event === EventNum.WRIST_ON) setState({ worn: true });
         if (p.event === EventNum.WRIST_OFF) setState({ worn: false });
         if (p.event === EventNum.CHARGING_ON) setState({ charging: true });
@@ -303,6 +416,15 @@ class StrapClient {
     this.hrWindow = this.hrWindow.filter((s) => now - s.t <= 10_000).slice(-40);
     this.rrWindow = [...this.rrWindow, ...rr].slice(-90);
     this.liveHr.push({ ts, bpm: hr });
+    this.nightHr.push({ ts, bpm: hr });
+    // Smart alarm runs off the beat stream, not timers: iOS may freeze JS timers in the
+    // background, while BLE notifications keep waking the app (bluetooth-central).
+    if (now - this.lastSmartCheck >= SMART_WAKE_CHECK_MS) {
+      this.lastSmartCheck = now;
+      this.smartWakeTick();
+    }
+    this.burstTick();
+    if (this.nightHr[0].ts < ts - NIGHT_HR_S) this.nightHr = this.nightHr.filter((s) => s.ts >= ts - NIGHT_HR_S);
     for (const ms of rr) this.liveRr.push({ ts, ms });
     setState({
       hr: Math.round(median(this.hrWindow.map((s) => s.v))!),

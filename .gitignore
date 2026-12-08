@@ -45,3 +45,4 @@ example
 # local captures from tools/capture.py (biometric data)
 *.jsonl
 .venv/
+.env

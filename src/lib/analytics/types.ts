@@ -1,3 +1,5 @@
+import type { StressDay } from './stress';
+
 /** Unix seconds everywhere. */
 export type HRSample = { ts: number; bpm: number };
 export type RRSample = { ts: number; ms: number };
@@ -81,4 +83,6 @@ export type DayMetrics = {
   zones: number[];
   baselineStatus: BaselineStatus;
   nightsOfData: number;
+  /** Stress over the day in 5-min buckets (absent on rows computed before stress existed). */
+  stress?: StressDay | null;
 };

@@ -17,6 +17,11 @@ export const EventNum = {
   WRIST_ON: 9,
   WRIST_OFF: 10,
   RTC_LOST: 13,
+  ALARM_SET: 56,
+  ALARM_FIRED: 57,
+  HAPTICS_FIRED: 60,
+  /** Seen on a real 4.0 (41.17.4.0) ~24 s after a firmware alarm fired: the buzz ended. */
+  HAPTICS_TERMINATED: 100,
   DOUBLE_TAP: 14,
   BLE_BONDED: 23,
   EXTENDED_BATTERY_INFORMATION: 63,
@@ -47,6 +52,8 @@ export type Parsed =
       clock?: number;
       firmware?: string;
       range?: { oldest: number; newest: number };
+      /** Raw response body, kept for commands whose layout is not mapped (alarm, haptics). */
+      raw?: number[];
     }
   | {
       kind: 'metadata';
@@ -157,6 +164,7 @@ export function parseFrame(frame: Uint8Array): Parsed | null {
       const r: Extract<Parsed, { kind: 'response' }> = { kind: 'response', cmd };
       if (cmd === 26 && pay.length >= 4) r.batteryPct = (pay[2] | (pay[3] << 8)) / 10;
       if (cmd === 11 && pay.length >= 6) r.clock = u32(pay, 2);
+      if (cmd >= 66 && cmd <= 69) r.raw = [...pay];
       if (cmd === 7 && pay.length >= 19) {
         r.firmware = [3, 7, 11, 15].map((o) => u32(pay, o) ?? 0).join('.');
       }
