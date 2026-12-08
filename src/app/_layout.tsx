@@ -11,6 +11,7 @@ import { useEffect } from 'react';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 
 import { boot } from '@/lib/boot';
+import { setupNotifications } from '@/lib/notifications';
 import { useApp } from '@/lib/store';
 import { C, F } from '@/theme';
 
@@ -35,7 +36,9 @@ export default function RootLayout() {
 
   const ready = fontsLoaded && booted;
   useEffect(() => {
-    if (ready) SplashScreen.hideAsync();
+    if (!ready) return;
+    SplashScreen.hideAsync();
+    setupNotifications();
   }, [ready]);
   if (!ready) return null;
 
@@ -63,6 +66,9 @@ export default function RootLayout() {
           <Stack.Screen name="stress" options={detail} />
           <Stack.Screen name="journal" options={detail} />
           <Stack.Screen name="alarm" options={detail} />
+          <Stack.Screen name="notifications" options={detail} />
+          <Stack.Screen name="health" options={detail} />
+          <Stack.Screen name="breathe" options={detail} />
           <Stack.Screen
             name="pair"
             options={{

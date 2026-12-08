@@ -1,7 +1,10 @@
+import { AppState } from 'react-native';
+
 import { strap } from '@/lib/ble/client';
 import { addDays, todayKey } from '@/lib/dates';
-import { ensureDemoSeeded, loadSettings, recompute } from '@/lib/data/repo';
-import { getState, log, setState } from '@/lib/store';
+import { ensureDemoSeeded, loadSettings, recomputeAfterUpgrade } from '@/lib/data/repo';
+import { onBattery, refreshScheduled, requestPermission } from '@/lib/notifications';
+import { getState, log, setState, subscribe } from '@/lib/store';
 
 let booting: Promise<void> | null = null;
 
@@ -14,13 +17,36 @@ export function boot() {
       log(`Chargement des réglages échoué: ${(e as Error).message}`);
     }
     setState({ booted: true });
+    watchForNotifications();
     const { mode } = getState();
     if (mode === 'demo') await ensureDemoSeeded();
     if (mode === 'strap') {
+      // Don't block the strap on the permission prompt.
+      requestPermission()
+        .catch(() => false)
+        .then(() => refreshScheduled())
+        .catch(() => undefined);
       await strap.start();
       // Today's strain grows with live HR collected since the last run.
-      recompute(addDays(todayKey(), -1));
+      recomputeAfterUpgrade(addDays(todayKey(), -1));
     }
   })();
   return booting;
+}
+
+/** Battery watch (low-battery notification) and re-planning on every return to the foreground. */
+let watching = false;
+export function watchForNotifications() {
+  if (watching) return;
+  watching = true;
+  let last = { battery: getState().battery, charging: getState().charging };
+  subscribe(() => {
+    const { battery, charging } = getState();
+    if (battery === last.battery && charging === last.charging) return;
+    last = { battery, charging };
+    if (battery !== null) onBattery(battery, charging).catch(() => undefined);
+  });
+  AppState.addEventListener('change', (s) => {
+    if (s === 'active') refreshScheduled().catch(() => undefined);
+  });
 }

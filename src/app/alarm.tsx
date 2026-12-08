@@ -6,6 +6,7 @@ import { Button, Card, Icon, Screen, Section } from '@/components/ui';
 import { formatAlarm, nextWake, type AlarmSettings } from '@/lib/alarm';
 import { strap } from '@/lib/ble/client';
 import { saveSetting } from '@/lib/data/repo';
+import { refreshBedtime } from '@/lib/notifications';
 import { addDays, clock, dayKeyOfTs, todayKey } from '@/lib/dates';
 import { getState, setState, useApp } from '@/lib/store';
 import { C, S } from '@/theme';
@@ -19,6 +20,7 @@ async function update(patch: Partial<AlarmSettings>) {
   setState({ alarm });
   await saveSetting('alarm', alarm);
   await strap.armAlarm();
+  await refreshBedtime();
 }
 
 function when(ts: number): string {

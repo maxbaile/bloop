@@ -9,6 +9,7 @@ import { JOURNAL_QUESTIONS, journalImpacts, MIN_EACH, type Impact } from '@/lib/
 import { addDays, dayTitle, todayKey } from '@/lib/dates';
 import { currentDb } from '@/lib/data/repo';
 import { allJournal, journalFor, loadDays, setJournal } from '@/lib/db/database';
+import { refreshJournalReminder } from '@/lib/notifications';
 import { bumpData, useApp } from '@/lib/store';
 import { C, S } from '@/theme';
 
@@ -51,6 +52,7 @@ export default function Journal() {
     });
     await setJournal(await currentDb(), day, key, next);
     bumpData();
+    refreshJournalReminder();
   };
 
   const done = Object.keys(answers).length;

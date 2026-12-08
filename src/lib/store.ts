@@ -6,6 +6,7 @@ import { useSyncExternalStore } from 'react';
 
 import { DEFAULT_PROFILE, type Profile } from '@/lib/analytics/types';
 import { DEFAULT_ALARM, type AlarmSettings } from '@/lib/alarm';
+import { DEFAULT_NOTIF, type NotifSettings } from '@/lib/notifications/messages';
 
 export type Mode = 'onboarding' | 'demo' | 'strap';
 export type Conn = 'unavailable' | 'bluetoothOff' | 'idle' | 'scanning' | 'connecting' | 'connected';
@@ -36,6 +37,7 @@ export type AppState = {
   alarm: AlarmSettings;
   /** Wake instant currently armed on the strap's firmware alarm (unix s), if any. */
   alarmArmed: number | null;
+  notif: NotifSettings;
   scanResults: { id: string; name: string; rssi: number | null }[];
   dataVersion: number;
   logs: string[];
@@ -60,6 +62,7 @@ let state: AppState = {
   pairingLost: false,
   alarm: DEFAULT_ALARM,
   alarmArmed: null,
+  notif: DEFAULT_NOTIF,
   scanResults: [],
   dataVersion: 0,
   logs: [],
