@@ -4,6 +4,7 @@
  */
 import type { Profile } from '@/lib/analytics/types';
 import { DEFAULT_ALARM, type AlarmSettings } from '@/lib/alarm';
+import { exportToHealth } from '@/lib/health';
 import { afterRecompute, refreshScheduled } from '@/lib/notifications';
 import { DEFAULT_NOTIF, type NotifSettings } from '@/lib/notifications/messages';
 import { addDays, dayKeyOfTs, todayKey } from '@/lib/dates';
@@ -27,11 +28,13 @@ type Settings = {
   alarm: AlarmSettings;
   alarmArmed: number | null;
   notif: NotifSettings;
+  health: boolean;
+  healthLastExport: number | null;
 };
 
 export async function loadSettings(): Promise<Partial<Settings>> {
   const db = await settingsDb();
-  const [mode, profile, device, lastSync, alarm, alarmArmed, notif] = await Promise.all([
+  const [mode, profile, device, lastSync, alarm, alarmArmed, notif, health, healthLastExport] = await Promise.all([
     kvGet<Mode>(db, 'mode'),
     kvGet<Profile>(db, 'profile'),
     kvGet<Settings['device']>(db, 'device'),
@@ -39,11 +42,15 @@ export async function loadSettings(): Promise<Partial<Settings>> {
     kvGet<AlarmSettings>(db, 'alarm'),
     kvGet<number>(db, 'alarmArmed'),
     kvGet<NotifSettings>(db, 'notif'),
+    kvGet<boolean>(db, 'health'),
+    kvGet<number>(db, 'healthLastExport'),
   ]);
   return {
     alarm: { ...DEFAULT_ALARM, ...alarm },
     notif: { ...DEFAULT_NOTIF, ...notif },
     alarmArmed,
+    health: health ?? false,
+    healthLastExport,
     ...(mode ? { mode } : {}),
     ...(profile ? { profile: { ...getState().profile, ...profile } } : {}),
     device,
@@ -92,6 +99,7 @@ export async function recompute(fromDay?: string) {
     log(`Analyse ${from} → aujourd'hui en ${Date.now() - t0} ms`);
     bumpData();
     await afterRecompute().catch((e) => log(`Notifications : ${(e as Error).message}`));
+    exportToHealth();
   };
   const prev = recomputing ?? Promise.resolve();
   const next = prev.then(run, run);

@@ -38,6 +38,9 @@ export type AppState = {
   /** Wake instant currently armed on the strap's firmware alarm (unix s), if any. */
   alarmArmed: number | null;
   notif: NotifSettings;
+  /** Apple Health export enabled. */
+  health: boolean;
+  healthLastExport: number | null;
   scanResults: { id: string; name: string; rssi: number | null }[];
   dataVersion: number;
   logs: string[];
@@ -63,6 +66,8 @@ let state: AppState = {
   alarm: DEFAULT_ALARM,
   alarmArmed: null,
   notif: DEFAULT_NOTIF,
+  health: false,
+  healthLastExport: null,
   scanResults: [],
   dataVersion: 0,
   logs: [],

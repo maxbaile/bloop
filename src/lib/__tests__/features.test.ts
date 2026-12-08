@@ -7,6 +7,7 @@ import { ACTIVITY, NO_DATA, stressDay, stressLevel, stressValue } from '@/lib/an
 import type { HRSample } from '@/lib/analytics/types';
 import { activityMessage, bedtimeFor, bedtimeMessage, morningMessage } from '@/lib/notifications/messages';
 import { setAlarmPayload } from '@/lib/protocol/commands';
+import { minuteHr, nightVitals, sleepSpans } from '@/lib/health/spans';
 import { nightRespRate, nightSkinRaw, vitalStatus, windowRespRate } from '@/lib/analytics/vitals';
 
 describe('stress', () => {
@@ -150,5 +151,40 @@ describe('health monitor', () => {
     const skin = vitalStatus('skinTemp', 846, [826, 826, 826, 826, 826]);
     expect(skin.value).toBe(1); // +20 raw × 0.05 °C
     expect(skin.inRange).toBe(false);
+  });
+});
+
+describe('apple health spans', () => {
+  test('heart rate averaged per minute, zeros dropped', () => {
+    const hr = [
+      { ts: 120, bpm: 60 },
+      { ts: 150, bpm: 64 },
+      { ts: 170, bpm: 0 },
+      { ts: 185, bpm: 70 },
+    ];
+    expect(minuteHr(hr)).toEqual([
+      [120, 180, 62],
+      [180, 240, 70],
+    ]);
+  });
+
+  test('sleep: in-bed span then stages', () => {
+    const s = { start: 0, end: 600, stages: [{ stage: 'light', start: 0, end: 300 }, { stage: 'rem', start: 300, end: 600 }] };
+    expect(sleepSpans([s as never])).toEqual([
+      [0, 600, 0],
+      [0, 300, 2],
+      [300, 600, 4],
+    ]);
+  });
+
+  test('night vitals stamped at the main sleep end, naps ignored', () => {
+    const days = [{ day: 'd', restingHr: 50, hrv: 70, respRate: 14.2 }] as never[];
+    const sleeps = [
+      { day: 'd', start: 0, end: 25000, isNap: false },
+      { day: 'd', start: 40000, end: 42000, isNap: true },
+    ] as never[];
+    const v = nightVitals(days, sleeps);
+    expect(v.restingHeartRate).toEqual([[25000, 25000, 50]]);
+    expect(v.respiratoryRate).toEqual([[25000, 25000, 14.2]]);
   });
 });

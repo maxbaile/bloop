@@ -19,6 +19,15 @@ bun test src/lib                  # tests protocole + algorithmes
 bunx tsc --noEmit && bunx expo lint
 ```
 
+**Apple Santé et compte Apple gratuit** : le profil générique (« wildcard ») de l'équipe gratuite refuse
+HealthKit. Il faut une fois laisser Xcode créer un profil propre à `app.bloop.companion` :
+
+```bash
+cd ios && xcodebuild -workspace Bloop.xcworkspace -scheme Bloop -configuration Release \
+  -destination id=<UDID> -allowProvisioningUpdates -allowProvisioningDeviceRegistration build
+xcrun devicectl device install app --device <UDID> <DerivedData>/Build/Products/Release-iphoneos/Bloop.app
+```
+
 Avant d'appairer : ferme l'app officielle (ou NOOP) sur le téléphone. Le bracelet ne parle qu'à un appareil à la fois.
 
 ## Architecture
@@ -55,6 +64,7 @@ Flux : bracelet → `WhoopBle` (octets base64) → `Reassembler` → `parseFrame
 | Respiration | Arythmie sinusale : fréquence dominante du tachogramme R-R (0,1–0,45 Hz) par fenêtre de 2 min de sommeil, médiane de la nuit |
 | Température cutanée | Registre brut du 4.0 (décalage propre à chaque bracelet) : seul l'écart à ta base compte, 0,05 °C par unité (provisoire) |
 | Moniteur de santé | FC repos, VFC, respiration, température vs tes 30 nuits : norme = moyenne ± max(1,5 σ, plancher), après 4 nuits. SpO₂ non affichée : pas de conversion connue |
+| Apple Santé | Écriture seule : FC par minute, sommeil par phases, séances, FC repos / VFC (RMSSD) / respiration par nuit. Chaque envoi remplace les échantillons de Bloop dans sa fenêtre (filtrés par source) : pas de doublons |
 | Journal | Écart moyen de Recovery entre jours « oui » et « non » pour chaque comportement, dès 3 réponses de chaque côté |
 
 ## Réveil intelligent

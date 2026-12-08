@@ -109,6 +109,7 @@ export default function More() {
           <Row icon="cross.case.fill" title="Moniteur de santé" onPress={() => router.push('/health')} />
           <Row icon="bolt.heart.fill" title="Moniteur de stress" onPress={() => router.push('/stress')} />
           <Row icon="wind" title="Respiration guidée" onPress={() => router.push('/breathe')} />
+          <Row icon="heart.text.square.fill" title="Apple Santé" onPress={() => router.push('/apple-health')} />
           <Row icon="bell.fill" title="Notifications" onPress={() => router.push('/notifications')} last />
         </Card>
       </Section>

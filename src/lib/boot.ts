@@ -2,6 +2,7 @@ import { AppState } from 'react-native';
 
 import { strap } from '@/lib/ble/client';
 import { addDays, todayKey } from '@/lib/dates';
+import { exportToHealth } from '@/lib/health';
 import { ensureDemoSeeded, loadSettings, recomputeAfterUpgrade } from '@/lib/data/repo';
 import { onBattery, refreshScheduled, requestPermission } from '@/lib/notifications';
 import { getState, log, setState, subscribe } from '@/lib/store';
@@ -47,6 +48,9 @@ export function watchForNotifications() {
     if (battery !== null) onBattery(battery, charging).catch(() => undefined);
   });
   AppState.addEventListener('change', (s) => {
-    if (s === 'active') refreshScheduled().catch(() => undefined);
+    if (s !== 'active') return;
+    refreshScheduled().catch(() => undefined);
+    // Health refuses writes while the phone is locked: catch up on unlock.
+    exportToHealth();
   });
 }

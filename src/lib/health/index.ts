@@ -1,0 +1,87 @@
+/**
+ * Apple Health export (write-only). Runs after each analysis in strap mode. Every write replaces
+ * Bloop's own samples in its window, so re-sending is safe and nothing duplicates.
+ * The phone refuses Health writes while locked: a failed run is simply retried next time.
+ */
+import { BloopHealth, type HealthQuantity } from '@modules/bloop-health';
+
+import { addDays, dayBounds, todayKey } from '@/lib/dates';
+import { hrRange, kvGet, kvSet, loadDays, loadSleeps, loadWorkouts, openDb } from '@/lib/db/database';
+import { getState, log, setState } from '@/lib/store';
+
+import { minuteHr, nightVitals, sleepSpans, workoutSpans } from './spans';
+
+export const healthAvailable = BloopHealth?.isAvailable() ?? false;
+
+/** First export covers 30 days; later ones re-send the last 2 days (recomputed nights). */
+const FIRST_DAYS = 30;
+const RESEND_DAYS = 2;
+const HR_OVERLAP_S = 600;
+
+export async function connectHealth(): Promise<string[]> {
+  if (!BloopHealth || !healthAvailable) return [];
+  await BloopHealth.requestAuthorization();
+  return BloopHealth.authorizedTypes();
+}
+
+export const authorizedHealthTypes = (): string[] => (BloopHealth && healthAvailable ? BloopHealth.authorizedTypes() : []);
+
+let running: Promise<void> | null = null;
+
+export function exportToHealth(): Promise<void> {
+  running ??= run().finally(() => {
+    running = null;
+  });
+  return running;
+}
+
+async function run() {
+  const st = getState();
+  if (!BloopHealth || !healthAvailable || st.mode !== 'strap' || !st.health) return;
+  const H = BloopHealth;
+  const db = await openDb('bloop.db');
+  const now = Math.floor(Date.now() / 1000);
+  const hrTo = Math.floor(now / 60) * 60;
+  const hrCursor = await kvGet<number>(db, 'healthHrTo');
+  const fromDay = addDays(todayKey(), hrCursor === null ? -FIRST_DAYS : -RESEND_DAYS);
+  const windowStart = dayBounds(fromDay)[0];
+  const allowed = new Set(H.authorizedTypes());
+  const sent: string[] = [];
+
+  try {
+    // Heart rate, per minute, day by day from the cursor.
+    if (allowed.has('heartRate')) {
+      let from = hrCursor === null ? windowStart : Math.max(windowStart, hrCursor - HR_OVERLAP_S);
+      from = Math.floor(from / 60) * 60;
+      let total = 0;
+      while (from < hrTo) {
+        const to = Math.min(hrTo, from + 86400);
+        total += await H.replaceQuantity('heartRate', from, to, minuteHr(await hrRange(db, from, to)));
+        await kvSet(db, 'healthHrTo', to);
+        from = to;
+      }
+      sent.push(`${total} min de FC`);
+    }
+
+    const [days, sleeps, workouts] = await Promise.all([
+      loadDays(db, fromDay, todayKey()),
+      loadSleeps(db, fromDay, todayKey()),
+      loadWorkouts(db, fromDay, todayKey()),
+    ]);
+    // Sessions of `fromDay` start the evening before: widen the window to the earliest one.
+    const from = Math.min(windowStart, ...sleeps.map((s) => s.start), ...workouts.map((w) => w.start));
+
+    const vitals = nightVitals(days, sleeps);
+    for (const key of ['restingHeartRate', 'hrv', 'respiratoryRate'] as HealthQuantity[]) {
+      if (allowed.has(key)) await H.replaceQuantity(key, from, now, vitals[key as keyof typeof vitals]);
+    }
+    if (allowed.has('sleep')) sent.push(`${await H.replaceSleep(from, now, sleepSpans(sleeps))} segments de sommeil`);
+    if (allowed.has('workout')) sent.push(`${await H.replaceWorkouts(from, now, workoutSpans(workouts))} séances`);
+
+    await kvSet(db, 'healthLastExport', now);
+    setState({ healthLastExport: now });
+    log(`Apple Santé : ${sent.join(', ') || 'rien à envoyer'}`);
+  } catch (e) {
+    log(`Apple Santé : export reporté (${(e as Error).message})`);
+  }
+}
