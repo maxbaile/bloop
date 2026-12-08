@@ -7,6 +7,7 @@
  *  - Strain, calories and zones of day D cover local midnight → midnight (or now).
  */
 import { baselineStatus, recoveryScore, rollingBaseline } from './recovery';
+import { anchorRR } from './hrv';
 import { detectSleep } from './sleep';
 import { calories, strain, zoneSeconds } from './strain';
 import { max, mean, percentile, window } from './stats';
@@ -54,13 +55,15 @@ export function analyzeDay(input: DayInput): DayResult {
   const { day, dayStart, dayEnd, now, profile, maxHr, history } = input;
   const until = Math.min(dayEnd, now);
   const winFrom = dayStart - LOOKBACK;
+  // Every R-R consumer (sleep HRV, stress, respiration) gets HR-anchored intervals only.
+  const rr = anchorRR(input.rr, input.hr);
 
   // Sleep: sessions that end inside this day and are complete (not cut by the window edge).
   const sessions = detectSleep(
     winFrom,
     until,
     window(input.hr, winFrom, until),
-    window(input.rr, winFrom, until),
+    window(rr, winFrom, until),
     window(input.gravity, winFrom, until),
   ).filter((s) => s.end >= dayStart && s.end < until - 120);
 
@@ -115,7 +118,7 @@ export function analyzeDay(input: DayInput): DayResult {
     zones: zoneSeconds(dayHr, maxHr),
     baselineStatus: baselineStatus(hrvBaseline?.n ?? 0),
     nightsOfData,
-    respRate: main ? nightRespRate(window(input.rr, main.start, main.end), main.start, main.end) : null,
+    respRate: main ? nightRespRate(window(rr, main.start, main.end), main.start, main.end) : null,
     skinRaw: main && input.skin ? nightSkinRaw(input.skin, main.start, main.end) : null,
     // Stress needs a resting reference from at least one night; without one it would be noise.
     stress:
@@ -124,7 +127,7 @@ export function analyzeDay(input: DayInput): DayResult {
             from: dayStart,
             to: until,
             hr: dayHr,
-            rr: window(input.rr, dayStart, until),
+            rr: window(rr, dayStart, until),
             gravity: window(input.gravity, dayStart, until),
             restingHr: rhrBaseline?.mean ?? restingHr ?? rhrForLoad,
             baselineHrv: hrvBaseline?.mean ?? hrv,

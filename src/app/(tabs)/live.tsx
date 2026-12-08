@@ -49,6 +49,7 @@ export default function Live() {
   const profile = useApp((s) => s.profile);
   const lastSync = useApp((s) => s.lastSync);
   const syncing = useApp((s) => s.syncing);
+  const lastRecords = useApp((s) => s.lastSyncRecords);
   const battery = useApp((s) => s.battery);
   const demoHr = useDemoHr(mode === 'demo');
   const hr = mode === 'demo' ? demoHr : liveHr;
@@ -169,7 +170,7 @@ export default function Live() {
                 {syncing
                   ? `Synchronisation… ${syncing.records} enregistrements reçus`
                   : lastSync
-                    ? `Dernière synchro ${ago(lastSync)}`
+                    ? `Dernière synchro ${ago(lastSync)}${lastRecords !== null ? ` · ${lastRecords} enregistrements` : ''}`
                     : 'Pas encore synchronisé'}
               </Body>
               <View style={{ flexDirection: 'row', gap: S.sm }}>

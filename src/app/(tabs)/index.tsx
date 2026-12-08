@@ -278,6 +278,7 @@ function StrapStatus() {
   const hr = useApp((s) => s.hr);
   const syncing = useApp((s) => s.syncing);
   const lastSync = useApp((s) => s.lastSync);
+  const lastRecords = useApp((s) => s.lastSyncRecords);
   const recompute = useApp((s) => s.recompute);
   const device = useApp((s) => s.device);
   const pairingLost = useApp((s) => s.pairingLost);
@@ -302,7 +303,10 @@ function StrapStatus() {
   if (!device) status = 'Aucun bracelet associé';
   else if (syncing) status = `Synchronisation… ${syncing.records} enregistrements`;
   else if (recompute) status = `Analyse… ${recompute.done}/${recompute.total} jours`;
-  else if (conn === 'connected') status = lastSync ? `Synchronisé ${ago(lastSync)}` : 'Connecté';
+  else if (conn === 'connected')
+    status = lastSync
+      ? `Synchronisé ${ago(lastSync)}${lastRecords !== null ? ` · ${lastRecords} enreg.` : ''}`
+      : 'Connecté';
   else if (conn === 'connecting') status = 'Recherche du bracelet…';
   else if (conn === 'bluetoothOff') status = 'Bluetooth désactivé';
   else if (conn === 'unavailable') status = 'Bluetooth indisponible (build de dev requis)';

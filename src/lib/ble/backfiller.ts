@@ -28,6 +28,10 @@ export class Backfiller {
    */
   skew: number | null = null;
   records = 0;
+  /** Frames received in this sync, saved or not yet (what the UI shows while syncing). */
+  received = 0;
+  /** Historical-record quality of this sync: how many carry HR and R-R intervals. */
+  stats = { hist: 0, withHr: 0, withRr: 0, rr: 0 };
   /** Oldest sample timestamp persisted in this session (to know which days to recompute). */
   oldestTs: number | null = null;
   private chunk: Parsed[] = [];
@@ -40,6 +44,8 @@ export class Backfiller {
     this.open = true;
     this.chunk = [];
     this.records = 0;
+    this.received = 0;
+    this.stats = { hist: 0, withHr: 0, withRr: 0, rr: 0 };
     this.oldestTs = null;
   }
 
@@ -64,7 +70,10 @@ export class Backfiller {
       }
       return false;
     }
-    if (this.open && (p.kind === 'historical' || p.kind === 'event')) this.chunk.push(p);
+    if (this.open && (p.kind === 'historical' || p.kind === 'event')) {
+      this.chunk.push(p);
+      this.received++;
+    }
     return false;
   }
 
@@ -82,6 +91,13 @@ export class Backfiller {
       const batch = toBatch(frames, this.skew);
       await this.io.persist(batch); // throws → no ack → strap keeps the chunk
       this.records += frames.length;
+      for (const f of frames) {
+        if (f.kind !== 'historical') continue;
+        this.stats.hist++;
+        if (f.hr > 0) this.stats.withHr++;
+        if (f.rr.length) this.stats.withRr++;
+        this.stats.rr += f.rr.length;
+      }
       const first = batch.hr?.[0]?.ts;
       if (first !== undefined) this.oldestTs = Math.min(this.oldestTs ?? first, first);
     }

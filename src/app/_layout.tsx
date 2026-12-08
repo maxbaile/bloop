@@ -70,6 +70,7 @@ export default function RootLayout() {
           <Stack.Screen name="health" options={detail} />
           <Stack.Screen name="breathe" options={detail} />
           <Stack.Screen name="apple-health" options={detail} />
+          <Stack.Screen name="diagnostic" options={detail} />
           <Stack.Screen
             name="pair"
             options={{

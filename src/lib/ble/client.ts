@@ -14,12 +14,13 @@ import { AppState as RNAppState } from 'react-native';
 
 import { WhoopBle, type Channel } from '@modules/whoop-ble';
 import { formatAlarm, goodMomentToWake, nextWake } from '@/lib/alarm';
-import { hrvRmssd } from '@/lib/analytics/hrv';
+import { anchorLive, hrvRmssd } from '@/lib/analytics/hrv';
 import { median } from '@/lib/analytics/stats';
 import type { HRSample, RRSample } from '@/lib/analytics/types';
 import { clock as clockText, dayKeyOfTs } from '@/lib/dates';
 import { insertStreams, kvGet, kvSet, openDb } from '@/lib/db/database';
 import { recompute, saveSetting } from '@/lib/data/repo';
+import { countLiveRr, countNotification, recordConnect, recordSync, sampleDevices } from '@/lib/diagnostics';
 import { onStrapConnected, onStrapDisconnected } from '@/lib/notifications';
 import { fromBase64, toBase64 } from '@/lib/protocol/bytes';
 import {
@@ -85,6 +86,21 @@ class StrapClient {
   private drain: Parsed[] = [];
   private draining = false;
 
+  /**
+   * Live R-R: the standard 0x2A37 heart-rate profile of the WHOOP 4.0 never carries R-R (flags 0x00
+   * in every capture), so HRV needs the strap's own realtime stream (type 40), switched on with
+   * TOGGLE_REALTIME_HR. On only while the app is in the foreground (it costs strap battery).
+   */
+  /** null = unknown: the strap keeps realtime on across sessions, so each connection sets it. */
+  private realtimeOn: boolean | null = null;
+  private realtimeSamples: string[] = [];
+  private wantRealtime = false;
+  private realtimeAt = 0;
+  private realtimeLogged = false;
+  private syncStartedAt = 0;
+  /** First raw historical frames of the current sync (hex), kept for offline layout checks. */
+  private histSamples: string[] = [];
+
   /** Idempotent. Hooks native events; reconnects to the paired strap if any. */
   async start() {
     if (this.started) return;
@@ -114,9 +130,11 @@ class StrapClient {
     ble.addListener('onLog', ({ message }) => log(message));
 
     RNAppState.addEventListener('change', (s) => {
+      this.setRealtime(s === 'active');
       if (s !== 'active') return;
       this.requestSync('foreground');
       this.onAwake();
+      sampleDevices(true);
     });
 
     ble.initialize(true);
@@ -248,6 +266,7 @@ class StrapClient {
 
   private async onReady() {
     log('Strap prêt, appairage…');
+    recordConnect();
     setState({ conn: 'connected', pairingLost: false });
     onStrapConnected();
     this.lastDataAt = Date.now();
@@ -273,6 +292,8 @@ class StrapClient {
     this.send(Cmd.REPORT_VERSION_INFO);
     this.send(Cmd.GET_DATA_RANGE);
     setTimeout(() => this.requestSync('connect'), 1500);
+    // Live R-R once the first offload is done (setRealtime defers while it runs).
+    this.wantRealtime = RNAppState.currentState === 'active';
 
     this.armAlarm();
     this.periodic = setInterval(() => {
@@ -320,6 +341,8 @@ class StrapClient {
   private reset() {
     this.bonded = false;
     this.handshakeDone = false;
+    this.realtimeOn = null;
+    this.realtimeLogged = false;
     this.reassemblers.clear();
     this.backfill.stop();
     this.drain = [];
@@ -334,6 +357,7 @@ class StrapClient {
 
   private onNotify(channel: Channel, bytes: Uint8Array) {
     this.lastDataAt = Date.now();
+    countNotification();
     if (channel === 'hr') return this.onStandardHR(bytes);
     if (channel === 'battery') {
       if (bytes.length) setState({ battery: bytes[0] });
@@ -345,6 +369,15 @@ class StrapClient {
       const p = parseFrame(frame);
       if (!p) continue;
       this.route(p, channel);
+      if (p.kind === 'realtime' && this.realtimeSamples.length < 40) {
+        this.realtimeSamples.push(hex(frame));
+        if (this.realtimeSamples.length === 40) {
+          openDb('bloop.db').then((db) => kvSet(db, 'diagRealtimeSample', this.realtimeSamples));
+        }
+      }
+      if (this.backfill.active && p.kind === 'historical' && this.histSamples.length < 30) {
+        this.histSamples.push(hex(frame));
+      }
       if (this.backfill.active && isOffloadFrame(frame)) {
         this.armIdle();
         this.drain.push(p);
@@ -395,6 +428,11 @@ class StrapClient {
         if (!this.backfill.active) this.requestSync('strap');
         break;
       case 'realtime':
+        this.realtimeAt = Date.now();
+        if (!this.realtimeLogged) {
+          this.realtimeLogged = true;
+          log(`Temps réel : FC ${p.hr}, R-R [${p.rr.join(', ')}]`);
+        }
         if (p.hr >= 30 && p.hr <= 220) this.ingestHr(p.hr, p.rr);
         break;
       case 'log':
@@ -409,6 +447,8 @@ class StrapClient {
   private onStandardHR(bytes: Uint8Array) {
     const m = parseStandardHR(bytes);
     if (!m) return;
+    // The realtime stream carries the same beats plus R-R: don't count them twice.
+    if (Date.now() - this.realtimeAt < 3000) return;
     if (m.hr >= 30 && m.hr <= 220) this.ingestHr(m.hr, m.rr);
   }
 
@@ -417,7 +457,9 @@ class StrapClient {
     const ts = Math.floor(now / 1000);
     this.hrWindow.push({ t: now, v: hr });
     this.hrWindow = this.hrWindow.filter((s) => now - s.t <= 10_000).slice(-40);
-    this.rrWindow = [...this.rrWindow, ...rr].slice(-90);
+    const kept = anchorLive(rr, hr);
+    if (rr.length) countLiveRr(rr.length, kept.length);
+    this.rrWindow = [...this.rrWindow, ...kept].slice(-90);
     this.liveHr.push({ ts, bpm: hr });
     this.nightHr.push({ ts, bpm: hr });
     // Smart alarm runs off the beat stream, not timers: iOS may freeze JS timers in the
@@ -427,6 +469,7 @@ class StrapClient {
       this.smartWakeTick();
     }
     this.burstTick();
+    sampleDevices();
     if (this.nightHr[0].ts < ts - NIGHT_HR_S) this.nightHr = this.nightHr.filter((s) => s.ts >= ts - NIGHT_HR_S);
     for (const ms of rr) this.liveRr.push({ ts, ms });
     setState({
@@ -437,13 +480,14 @@ class StrapClient {
   }
 
   private async flushLive() {
-    if (this.liveHr.length === 0 && this.liveRr.length === 0) return;
-    const hr = this.liveHr;
-    const rr = this.liveRr;
-    this.liveHr = [];
+    // Live R-R are NOT stored: the strap's history carries the same beats, and both copies
+    // (stamped a second apart) would corrupt beat-to-beat HRV. They only feed the live HRV.
     this.liveRr = [];
+    if (this.liveHr.length === 0) return;
+    const hr = this.liveHr;
+    this.liveHr = [];
     try {
-      await insertStreams(await openDb('bloop.db'), { hr, rr });
+      await insertStreams(await openDb('bloop.db'), { hr });
     } catch (e) {
       log(`Écriture live échouée: ${(e as Error).message}`);
     }
@@ -460,6 +504,8 @@ class StrapClient {
     this.lastSyncAttempt = now;
     openDb('bloop.db').then((db) => kvSet(db, 'lastSyncAttempt', now));
     log(`Synchro (${trigger})`);
+    this.syncStartedAt = Date.now();
+    this.histSamples = [];
     this.backfill.begin();
     setState({ syncing: { records: 0 } });
     // Payload MUST be [0x00]: an empty payload yields no records.
@@ -487,7 +533,7 @@ class StrapClient {
           this.endSync('error');
           return;
         }
-        setState({ syncing: this.backfill.active ? { records: this.backfill.records } : null });
+        setState({ syncing: this.backfill.active ? { records: this.backfill.received } : null });
         if (done) {
           await this.endSync('complete');
           return;
@@ -503,10 +549,20 @@ class StrapClient {
     this.idleTimer = null;
     const records = this.backfill.records;
     const oldest = this.backfill.oldestTs;
+    const st = this.backfill.stats;
     this.backfill.stop();
     this.drain = [];
-    setState({ syncing: null });
-    log(`Synchro terminée (${reason}), ${records} enregistrements`);
+    setState({ syncing: null, lastSyncRecords: records });
+    const pct = (n: number) => (st.hist ? Math.round((n / st.hist) * 100) : 0);
+    log(
+      `Synchro terminée (${reason}) : ${records} enregistrements` +
+        (st.hist ? ` · FC ${pct(st.withHr)} % · R-R ${pct(st.withRr)} % des secondes (${(st.rr / st.hist).toFixed(2)}/s)` : ''),
+    );
+    recordSync({ records, ...st, durationS: (Date.now() - this.syncStartedAt) / 1000 });
+    if (this.histSamples.length) {
+      openDb('bloop.db').then((db) => kvSet(db, 'diagHistSample', this.histSamples));
+    }
+    if (this.wantRealtime !== this.realtimeOn) this.setRealtime(this.wantRealtime);
     await this.flushLive();
     if (reason === 'complete' || records > 0) {
       const now = Math.floor(Date.now() / 1000);
@@ -524,6 +580,19 @@ class StrapClient {
       return;
     }
     if (!this.backfill.active) this.send(Cmd.GET_BATTERY_LEVEL, []);
+    sampleDevices();
+  }
+
+  /** Strap realtime stream (live HR + R-R) on/off; deferred until a running offload ends. */
+  private setRealtime(on: boolean) {
+    this.wantRealtime = on;
+    if (!this.bonded || !this.handshakeDone || this.backfill.active || on === this.realtimeOn) return;
+    this.realtimeOn = on;
+    this.send(Cmd.TOGGLE_REALTIME_HR, [on ? 0x01 : 0x00], true)
+      .then(() => log(`Temps réel ${on ? 'activé' : 'coupé'} (R-R en direct)`))
+      .catch(() => {
+        this.realtimeOn = null;
+      });
   }
 
   // ── Writes ─────────────────────────────────────────────────────────────────
@@ -549,3 +618,5 @@ class StrapClient {
 }
 
 export const strap = new StrapClient();
+
+const hex = (b: Uint8Array) => Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('');

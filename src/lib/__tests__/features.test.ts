@@ -7,6 +7,9 @@ import { ACTIVITY, NO_DATA, stressDay, stressLevel, stressValue } from '@/lib/an
 import type { HRSample } from '@/lib/analytics/types';
 import { activityMessage, bedtimeFor, bedtimeMessage, morningMessage } from '@/lib/notifications/messages';
 import { setAlarmPayload } from '@/lib/protocol/commands';
+import { anchorLive, anchorRR } from '@/lib/analytics/hrv';
+import { withSeq } from '@/lib/db/seq';
+import { drainRate, hoursLeft } from '@/lib/diagnostics/drain';
 import { minuteHr, nightVitals, sleepSpans } from '@/lib/health/spans';
 import { nightRespRate, nightSkinRaw, vitalStatus, windowRespRate } from '@/lib/analytics/vitals';
 
@@ -186,5 +189,51 @@ describe('apple health spans', () => {
     const v = nightVitals(days, sleeps);
     expect(v.restingHeartRate).toEqual([[25000, 25000, 50]]);
     expect(v.respiratoryRate).toEqual([[25000, 25000, 14.2]]);
+  });
+});
+
+describe('battery drain', () => {
+  const pts = (vals: [number, number][]) => vals.map(([h, v]) => ({ ts: h * 3600, value: v }));
+
+  test('slope of the latest discharge, ignoring before a charge', () => {
+    // Charged at h=2 (level jumps 40 → 90), then 90 → 86 over 4 h.
+    const level = pts([[0, 50], [1, 45], [2, 40], [3, 90], [5, 88], [7, 86]]);
+    const d = drainRate(level, [], 7 * 3600)!;
+    expect(d.perHour).toBeCloseTo(1, 1);
+    expect(d.spanH).toBe(4);
+    expect(hoursLeft(86, d)).toBeCloseTo(86, 0);
+  });
+
+  test('charging flag cuts the segment; too short → null', () => {
+    const level = pts([[0, 80], [0.25, 79], [0.5, 78]]);
+    expect(drainRate(level, [], 1800)).toBeNull();
+    const charging = [{ ts: 0, value: 1 }];
+    expect(drainRate(pts([[0, 80], [1, 79], [2, 78]]), charging, 7200)).toBeNull();
+  });
+});
+
+describe('R-R quality', () => {
+  test('anchored to the strap HR of the same second (±25 %)', () => {
+    const hr = [
+      { ts: 10, bpm: 60 },
+      { ts: 11, bpm: 60 },
+    ];
+    const rr = [
+      { ts: 10, ms: 1000 }, // 60 bpm: kept
+      { ts: 10, ms: 2000 }, // missed beat (30 bpm): dropped
+      { ts: 11, ms: 420 }, // fragment (143 bpm): dropped
+      { ts: 11, ms: 900 }, // 67 bpm: kept
+      { ts: 30, ms: 1000 }, // no HR nearby: dropped
+    ];
+    expect(anchorRR(rr, hr).map((r) => r.ms)).toEqual([1000, 900]);
+    expect(anchorLive([684, 691, 1400], 97)).toEqual([684, 691]);
+  });
+
+  test('beats of one second keep their arrival order', () => {
+    expect(withSeq([{ ts: 5, ms: 900 }, { ts: 5, ms: 700 }, { ts: 6, ms: 800 }])).toEqual([
+      [5, 0, 900],
+      [5, 1, 700],
+      [6, 0, 800],
+    ]);
   });
 });

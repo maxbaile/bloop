@@ -4,11 +4,12 @@
  */
 import * as SQLite from 'expo-sqlite';
 
+import { withSeq } from './seq';
 import type { DayMetrics, GravitySample, HRSample, RRSample, SkinSample, SleepSession, Workout } from '@/lib/analytics/types';
 
 export type DB = SQLite.SQLiteDatabase;
 
-const SCHEMA_VERSION = 3;
+const SCHEMA_VERSION = 5;
 
 const MIGRATION_1 = `
 PRAGMA journal_mode = WAL;
@@ -33,7 +34,24 @@ const MIGRATION_3 = `
 CREATE TABLE IF NOT EXISTS skin (ts INTEGER PRIMARY KEY NOT NULL, raw INTEGER NOT NULL) WITHOUT ROWID;
 `;
 
-const MIGRATIONS = [MIGRATION_1, MIGRATION_2, MIGRATION_3];
+/** Technical monitoring: battery levels, link, sync stats (key, ts) → value. */
+const MIGRATION_4 = `
+CREATE TABLE IF NOT EXISTS metric (key TEXT NOT NULL, ts INTEGER NOT NULL, value REAL NOT NULL, PRIMARY KEY (key, ts)) WITHOUT ROWID;
+`;
+
+/**
+ * R-R keyed by (ts, seq) instead of (ts, ms): the old key re-sorted the beats of one second by
+ * value, scrambling beat order (and HRV is computed from successive differences). The original
+ * order of already-stored beats is lost; they keep a value order.
+ */
+const MIGRATION_5 = `
+CREATE TABLE rr_v2 (ts INTEGER NOT NULL, seq INTEGER NOT NULL, ms INTEGER NOT NULL, PRIMARY KEY (ts, seq)) WITHOUT ROWID;
+INSERT INTO rr_v2 (ts, seq, ms) SELECT ts, ROW_NUMBER() OVER (PARTITION BY ts ORDER BY ms) - 1, ms FROM rr;
+DROP TABLE rr;
+ALTER TABLE rr_v2 RENAME TO rr;
+`;
+
+const MIGRATIONS = [MIGRATION_1, MIGRATION_2, MIGRATION_3, MIGRATION_4, MIGRATION_5];
 
 const cache = new Map<string, Promise<DB>>();
 
@@ -54,7 +72,7 @@ export function openDb(name: 'bloop.db' | 'bloop-demo.db'): Promise<DB> {
 }
 
 /** Multi-row INSERT OR IGNORE in chunks: one native call per chunk instead of per row. */
-async function bulkInsert(db: DB, table: string, cols: string[], rows: (number | null)[][]) {
+async function bulkInsert(db: DB, table: string, cols: string[], rows: (number | string | null)[][]) {
   if (rows.length === 0) return;
   const per = Math.max(1, Math.floor(900 / cols.length));
   const tuple = `(${cols.map(() => '?').join(',')})`;
@@ -77,7 +95,7 @@ export type StreamBatch = {
 export async function insertStreams(db: DB, b: StreamBatch) {
   await db.withTransactionAsync(async () => {
     await bulkInsert(db, 'hr', ['ts', 'bpm'], (b.hr ?? []).map((s) => [s.ts, s.bpm]));
-    await bulkInsert(db, 'rr', ['ts', 'ms'], (b.rr ?? []).map((s) => [s.ts, s.ms]));
+    await bulkInsert(db, 'rr', ['ts', 'seq', 'ms'], withSeq(b.rr ?? []));
     await bulkInsert(db, 'gravity', ['ts', 'x', 'y', 'z'], (b.gravity ?? []).map((s) => [s.ts, s.x, s.y, s.z]));
     await bulkInsert(db, 'skin', ['ts', 'raw'], (b.skin ?? []).map((s) => [s.ts, s.raw]));
     await bulkInsert(
@@ -93,7 +111,7 @@ export async function insertStreams(db: DB, b: StreamBatch) {
 export async function loadStreams(db: DB, from: number, to: number) {
   const [hr, rr, gravity, skin] = await Promise.all([
     db.getAllAsync<HRSample>('SELECT ts, bpm FROM hr WHERE ts >= ? AND ts < ? ORDER BY ts', from, to),
-    db.getAllAsync<RRSample>('SELECT ts, ms FROM rr WHERE ts >= ? AND ts < ? ORDER BY ts', from, to),
+    db.getAllAsync<RRSample>('SELECT ts, ms FROM rr WHERE ts >= ? AND ts < ? ORDER BY ts, seq', from, to),
     db.getAllAsync<GravitySample>('SELECT ts, x, y, z FROM gravity WHERE ts >= ? AND ts < ? ORDER BY ts', from, to),
     db.getAllAsync<SkinSample>('SELECT ts, raw FROM skin WHERE ts >= ? AND ts < ? ORDER BY ts', from, to),
   ]);
@@ -170,7 +188,7 @@ export async function kvSet(db: DB, key: string, value: unknown) {
 
 export async function wipe(db: DB) {
   await db.execAsync(
-    'DELETE FROM hr; DELETE FROM rr; DELETE FROM gravity; DELETE FROM battery; DELETE FROM event; DELETE FROM day_metric; DELETE FROM sleep_session; DELETE FROM workout; DELETE FROM journal; DELETE FROM skin;',
+    'DELETE FROM hr; DELETE FROM rr; DELETE FROM gravity; DELETE FROM battery; DELETE FROM event; DELETE FROM day_metric; DELETE FROM sleep_session; DELETE FROM workout; DELETE FROM journal; DELETE FROM skin; DELETE FROM metric;',
   );
 }
 
@@ -189,3 +207,37 @@ export async function setJournal(db: DB, day: string, key: string, value: 0 | 1 
 export async function allJournal(db: DB): Promise<{ day: string; key: string; value: 0 | 1 }[]> {
   return db.getAllAsync('SELECT day, key, value FROM journal ORDER BY day');
 }
+
+// ── Technical metrics ────────────────────────────────────────────────────────
+
+export type MetricPoint = { ts: number; value: number };
+
+export async function addMetrics(db: DB, rows: { key: string; ts: number; value: number }[]) {
+  if (!rows.length) return;
+  await bulkInsert(db, 'metric', ['key', 'ts', 'value'], rows.map((r) => [r.key, r.ts, r.value]));
+}
+
+export async function loadMetrics(db: DB, keys: string[], from: number): Promise<Record<string, MetricPoint[]>> {
+  const rows = await db.getAllAsync<{ key: string; ts: number; value: number }>(
+    `SELECT key, ts, value FROM metric WHERE key IN (${keys.map(() => '?').join(',')}) AND ts >= ? ORDER BY ts`,
+    ...keys,
+    from,
+  );
+  const out: Record<string, MetricPoint[]> = Object.fromEntries(keys.map((k) => [k, []]));
+  for (const r of rows) out[r.key].push({ ts: r.ts, value: r.value });
+  return out;
+}
+
+export async function pruneMetrics(db: DB, before: number) {
+  await db.runAsync('DELETE FROM metric WHERE ts < ?', before);
+}
+
+/** Seconds with HR and number of stored R-R intervals since `from`. */
+export async function streamCounts(db: DB, from: number): Promise<{ hr: number; rr: number }> {
+  const [hr, rr] = await Promise.all([
+    db.getFirstAsync<{ n: number }>('SELECT COUNT(*) n FROM hr WHERE ts >= ?', from),
+    db.getFirstAsync<{ n: number }>('SELECT COUNT(*) n FROM rr WHERE ts >= ?', from),
+  ]);
+  return { hr: hr?.n ?? 0, rr: rr?.n ?? 0 };
+}
+

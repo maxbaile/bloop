@@ -128,7 +128,8 @@ export default function More() {
               />
               <Row icon="clock.arrow.circlepath" title="Dernière synchro" value={lastSync ? ago(lastSync) : '—'} />
               <Row icon="cpu" title="Firmware" value={firmware ?? '—'} />
-              <Row icon="function" title="Recalculer les 30 derniers jours" onPress={() => recompute()} last />
+              <Row icon="function" title="Recalculer les 30 derniers jours" onPress={() => recompute()} />
+              <Row icon="gauge.with.dots.needle.33percent" title="Diagnostic technique" onPress={() => router.push('/diagnostic')} last />
             </>
           )}
         </Card>

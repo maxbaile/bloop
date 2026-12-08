@@ -27,6 +27,8 @@ export type AppState = {
   liveHrv: number | null;
   lastSync: number | null;
   syncing: { records: number } | null;
+  /** Records saved by the last finished sync. */
+  lastSyncRecords: number | null;
   recompute: { done: number; total: number } | null;
   firmware: string | null;
   /**
@@ -60,6 +62,7 @@ let state: AppState = {
   liveHrv: null,
   lastSync: null,
   syncing: null,
+  lastSyncRecords: null,
   recompute: null,
   firmware: null,
   pairingLost: false,
