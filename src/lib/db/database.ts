@@ -1,0 +1,163 @@
+/**
+ * On-device SQLite store. Two databases with the same schema: the real one (strap data) and a
+ * demo one (simulated streams run through the same analytics), so demo never pollutes real data.
+ */
+import * as SQLite from 'expo-sqlite';
+
+import type { DayMetrics, GravitySample, HRSample, RRSample, SleepSession, Workout } from '@/lib/analytics/types';
+
+export type DB = SQLite.SQLiteDatabase;
+
+const SCHEMA_VERSION = 1;
+
+const MIGRATION_1 = `
+PRAGMA journal_mode = WAL;
+CREATE TABLE IF NOT EXISTS hr (ts INTEGER PRIMARY KEY NOT NULL, bpm INTEGER NOT NULL) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS rr (ts INTEGER NOT NULL, ms INTEGER NOT NULL, PRIMARY KEY (ts, ms)) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS gravity (ts INTEGER PRIMARY KEY NOT NULL, x REAL NOT NULL, y REAL NOT NULL, z REAL NOT NULL) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS battery (ts INTEGER PRIMARY KEY NOT NULL, pct REAL, mv INTEGER, charging INTEGER) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS event (ts INTEGER NOT NULL, kind INTEGER NOT NULL, PRIMARY KEY (ts, kind)) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS day_metric (day TEXT PRIMARY KEY NOT NULL, json TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS sleep_session (start INTEGER PRIMARY KEY NOT NULL, day TEXT NOT NULL, json TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS sleep_day ON sleep_session(day);
+CREATE TABLE IF NOT EXISTS workout (start INTEGER PRIMARY KEY NOT NULL, day TEXT NOT NULL, json TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS workout_day ON workout(day);
+CREATE TABLE IF NOT EXISTS kv (key TEXT PRIMARY KEY NOT NULL, value TEXT NOT NULL);
+`;
+
+const cache = new Map<string, Promise<DB>>();
+
+export function openDb(name: 'bloop.db' | 'bloop-demo.db'): Promise<DB> {
+  let p = cache.get(name);
+  if (!p) {
+    p = (async () => {
+      const db = await SQLite.openDatabaseAsync(name);
+      const row = await db.getFirstAsync<{ user_version: number }>('PRAGMA user_version');
+      if ((row?.user_version ?? 0) < SCHEMA_VERSION) {
+        await db.execAsync(MIGRATION_1);
+        await db.execAsync(`PRAGMA user_version = ${SCHEMA_VERSION}`);
+      }
+      return db;
+    })();
+    cache.set(name, p);
+  }
+  return p;
+}
+
+/** Multi-row INSERT OR IGNORE in chunks: one native call per chunk instead of per row. */
+async function bulkInsert(db: DB, table: string, cols: string[], rows: (number | null)[][]) {
+  if (rows.length === 0) return;
+  const per = Math.max(1, Math.floor(900 / cols.length));
+  const tuple = `(${cols.map(() => '?').join(',')})`;
+  for (let i = 0; i < rows.length; i += per) {
+    const chunk = rows.slice(i, i + per);
+    const sql = `INSERT OR IGNORE INTO ${table} (${cols.join(',')}) VALUES ${chunk.map(() => tuple).join(',')}`;
+    await db.runAsync(sql, chunk.flat());
+  }
+}
+
+export type StreamBatch = {
+  hr?: HRSample[];
+  rr?: RRSample[];
+  gravity?: GravitySample[];
+  battery?: { ts: number; pct?: number; mv?: number; charging?: boolean }[];
+  events?: { ts: number; kind: number }[];
+};
+
+export async function insertStreams(db: DB, b: StreamBatch) {
+  await db.withTransactionAsync(async () => {
+    await bulkInsert(db, 'hr', ['ts', 'bpm'], (b.hr ?? []).map((s) => [s.ts, s.bpm]));
+    await bulkInsert(db, 'rr', ['ts', 'ms'], (b.rr ?? []).map((s) => [s.ts, s.ms]));
+    await bulkInsert(db, 'gravity', ['ts', 'x', 'y', 'z'], (b.gravity ?? []).map((s) => [s.ts, s.x, s.y, s.z]));
+    await bulkInsert(
+      db,
+      'battery',
+      ['ts', 'pct', 'mv', 'charging'],
+      (b.battery ?? []).map((s) => [s.ts, s.pct ?? null, s.mv ?? null, s.charging == null ? null : s.charging ? 1 : 0]),
+    );
+    await bulkInsert(db, 'event', ['ts', 'kind'], (b.events ?? []).map((e) => [e.ts, e.kind]));
+  });
+}
+
+export async function loadStreams(db: DB, from: number, to: number) {
+  const [hr, rr, gravity] = await Promise.all([
+    db.getAllAsync<HRSample>('SELECT ts, bpm FROM hr WHERE ts >= ? AND ts < ? ORDER BY ts', from, to),
+    db.getAllAsync<RRSample>('SELECT ts, ms FROM rr WHERE ts >= ? AND ts < ? ORDER BY ts', from, to),
+    db.getAllAsync<GravitySample>('SELECT ts, x, y, z FROM gravity WHERE ts >= ? AND ts < ? ORDER BY ts', from, to),
+  ]);
+  return { hr, rr, gravity };
+}
+
+export async function hrRange(db: DB, from: number, to: number): Promise<HRSample[]> {
+  return db.getAllAsync<HRSample>('SELECT ts, bpm FROM hr WHERE ts >= ? AND ts < ? ORDER BY ts', from, to);
+}
+
+export async function latestHrTs(db: DB): Promise<number | null> {
+  const r = await db.getFirstAsync<{ ts: number | null }>('SELECT MAX(ts) AS ts FROM hr');
+  return r?.ts ?? null;
+}
+
+export async function oldestHrTs(db: DB): Promise<number | null> {
+  const r = await db.getFirstAsync<{ ts: number | null }>('SELECT MIN(ts) AS ts FROM hr');
+  return r?.ts ?? null;
+}
+
+// ── Derived results ───────────────────────────────────────────────────────────
+
+export async function saveDay(db: DB, m: DayMetrics, sleeps: SleepSession[], workouts: Workout[]) {
+  await db.withTransactionAsync(async () => {
+    await db.runAsync('INSERT OR REPLACE INTO day_metric (day, json) VALUES (?, ?)', m.day, JSON.stringify(m));
+    await db.runAsync('DELETE FROM sleep_session WHERE day = ?', m.day);
+    await db.runAsync('DELETE FROM workout WHERE day = ?', m.day);
+    for (const s of sleeps) {
+      await db.runAsync('INSERT OR REPLACE INTO sleep_session (start, day, json) VALUES (?, ?, ?)', s.start, m.day, JSON.stringify(s));
+    }
+    for (const w of workouts) {
+      await db.runAsync('INSERT OR REPLACE INTO workout (start, day, json) VALUES (?, ?, ?)', w.start, m.day, JSON.stringify(w));
+    }
+  });
+}
+
+export async function loadDays(db: DB, fromDay: string, toDay: string): Promise<DayMetrics[]> {
+  const rows = await db.getAllAsync<{ json: string }>(
+    'SELECT json FROM day_metric WHERE day >= ? AND day <= ? ORDER BY day',
+    fromDay,
+    toDay,
+  );
+  return rows.map((r) => JSON.parse(r.json));
+}
+
+export async function loadSleeps(db: DB, fromDay: string, toDay: string): Promise<(SleepSession & { day: string })[]> {
+  const rows = await db.getAllAsync<{ day: string; json: string }>(
+    'SELECT day, json FROM sleep_session WHERE day >= ? AND day <= ? ORDER BY start',
+    fromDay,
+    toDay,
+  );
+  return rows.map((r) => ({ ...JSON.parse(r.json), day: r.day }));
+}
+
+export async function loadWorkouts(db: DB, fromDay: string, toDay: string): Promise<(Workout & { day: string })[]> {
+  const rows = await db.getAllAsync<{ day: string; json: string }>(
+    'SELECT day, json FROM workout WHERE day >= ? AND day <= ? ORDER BY start',
+    fromDay,
+    toDay,
+  );
+  return rows.map((r) => ({ ...JSON.parse(r.json), day: r.day }));
+}
+
+// ── Key/value ────────────────────────────────────────────────────────────────
+
+export async function kvGet<T>(db: DB, key: string): Promise<T | null> {
+  const r = await db.getFirstAsync<{ value: string }>('SELECT value FROM kv WHERE key = ?', key);
+  return r ? (JSON.parse(r.value) as T) : null;
+}
+
+export async function kvSet(db: DB, key: string, value: unknown) {
+  await db.runAsync('INSERT OR REPLACE INTO kv (key, value) VALUES (?, ?)', key, JSON.stringify(value));
+}
+
+export async function wipe(db: DB) {
+  await db.execAsync(
+    'DELETE FROM hr; DELETE FROM rr; DELETE FROM gravity; DELETE FROM battery; DELETE FROM event; DELETE FROM day_metric; DELETE FROM sleep_session; DELETE FROM workout;',
+  );
+}

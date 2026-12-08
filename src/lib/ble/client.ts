@@ -1,0 +1,387 @@
+/**
+ * WHOOP 4.0 connection lifecycle (JS side of the native transport).
+ *
+ *   connect → ready (characteristics subscribed)
+ *     → BOND: one confirmed write (GET_BATTERY_LEVEL) triggers iOS just-works bonding
+ *     → handshake ONCE per connection: hello, SET_CLOCK (8-byte form), GET_CLOCK (empty),
+ *       stop the type-43 raw flood, GET_DATA_RANGE, firmware version
+ *     → +1.5 s: first historical offload; then every 15 min; keep-alive every 30 s.
+ *
+ * The handshake guard is load-bearing: re-sending hello/SET_CLOCK mid-offload makes the strap
+ * stop serving history.
+ */
+import { AppState as RNAppState } from 'react-native';
+
+import { WhoopBle, type Channel } from '@modules/whoop-ble';
+import { hrvRmssd } from '@/lib/analytics/hrv';
+import { median } from '@/lib/analytics/stats';
+import type { HRSample, RRSample } from '@/lib/analytics/types';
+import { dayKeyOfTs } from '@/lib/dates';
+import { insertStreams, kvGet, kvSet, openDb } from '@/lib/db/database';
+import { recompute, saveSetting } from '@/lib/data/repo';
+import { fromBase64, toBase64 } from '@/lib/protocol/bytes';
+import { Cmd, cmdName, commandFrame, hapticsPayload, setClockPayload, type CmdCode } from '@/lib/protocol/commands';
+import { Reassembler } from '@/lib/protocol/framing';
+import { parseStandardHR } from '@/lib/protocol/heart-rate';
+import { EventNum, isOffloadFrame, parseFrame, type Parsed } from '@/lib/protocol/parse';
+import { getState, log, setState } from '@/lib/store';
+
+import { Backfiller } from './backfiller';
+
+const PERIODIC_SYNC_S = 900;
+const EVENT_SYNC_FLOOR_S = 90;
+const KEEPALIVE_MS = 30_000;
+const BACKFILL_IDLE_MS = 60_000;
+const STALL_S = 120;
+const LIVE_FLUSH_MS = 60_000;
+
+type SyncTrigger = 'connect' | 'periodic' | 'strap' | 'foreground' | 'manual';
+
+class StrapClient {
+  private started = false;
+  private reassembler = new Reassembler();
+  private seq = 0;
+  private bonded = false;
+  private handshakeDone = false;
+  private intentional = false;
+  private lastDataAt = 0;
+  private lastSyncAttempt = 0;
+  private keepAlive: ReturnType<typeof setInterval> | null = null;
+  private periodic: ReturnType<typeof setInterval> | null = null;
+  private idleTimer: ReturnType<typeof setTimeout> | null = null;
+  private liveFlushTimer: ReturnType<typeof setInterval> | null = null;
+  private writeChain: Promise<unknown> = Promise.resolve();
+
+  private hrWindow: { t: number; v: number }[] = [];
+  private rrWindow: number[] = [];
+  private liveHr: HRSample[] = [];
+  private liveRr: RRSample[] = [];
+
+  private backfill = new Backfiller({
+    persist: async (batch) => insertStreams(await openDb('bloop.db'), batch),
+    ack: (endData) => this.send(Cmd.HISTORICAL_DATA_RESULT, [0x01, ...endData], true),
+  });
+  private drain: Parsed[] = [];
+  private draining = false;
+
+  /** Idempotent. Hooks native events; reconnects to the paired strap if any. */
+  async start() {
+    if (this.started) return;
+    if (!WhoopBle) {
+      setState({ conn: 'unavailable' });
+      return;
+    }
+    this.started = true;
+    const ble = WhoopBle;
+    this.lastSyncAttempt = (await kvGet<number>(await openDb('bloop.db'), 'lastSyncAttempt')) ?? 0;
+
+    ble.addListener('onState', ({ state }) => {
+      log(`Bluetooth: ${state}`);
+      if (state === 'poweredOn') {
+        setState({ conn: 'idle' });
+        if (getState().device) this.connect();
+      } else setState({ conn: state === 'poweredOff' ? 'bluetoothOff' : 'unavailable' });
+    });
+    ble.addListener('onDiscover', (d) => {
+      setState((s) => ({
+        scanResults: s.scanResults.some((r) => r.id === d.id) ? s.scanResults : [...s.scanResults, d],
+      }));
+    });
+    ble.addListener('onReady', () => this.onReady());
+    ble.addListener('onNotify', ({ channel, value }) => this.onNotify(channel, fromBase64(value)));
+    ble.addListener('onDisconnected', ({ error }) => this.onDisconnected(error));
+    ble.addListener('onLog', ({ message }) => log(message));
+
+    RNAppState.addEventListener('change', (s) => {
+      if (s === 'active') this.requestSync('foreground');
+    });
+
+    ble.initialize(true);
+  }
+
+  // ── Public API ──────────────────────────────────────────────────────────────
+
+  async scan() {
+    setState({ scanResults: [], conn: 'scanning' });
+    await WhoopBle?.startScan();
+  }
+
+  async stopScan() {
+    await WhoopBle?.stopScan();
+    if (getState().conn === 'scanning') setState({ conn: 'idle' });
+  }
+
+  async pair(device: { id: string; name: string }) {
+    await this.stopScan();
+    setState({ device });
+    await saveSetting('device', device);
+    await this.connect();
+  }
+
+  async connect() {
+    const device = getState().device;
+    if (!WhoopBle || !device) return;
+    this.intentional = false;
+    setState({ conn: 'connecting' });
+    try {
+      await WhoopBle.connect(device.id);
+    } catch (e) {
+      log(`Connexion impossible: ${(e as Error).message}`);
+      setState({ conn: 'idle' });
+    }
+  }
+
+  async forget() {
+    this.intentional = true;
+    await WhoopBle?.disconnect();
+    this.reset();
+    setState({ device: null, conn: 'idle', battery: null, hr: null, worn: null });
+    await saveSetting('device', null);
+  }
+
+  syncNow() {
+    this.requestSync('manual');
+  }
+
+  /** Make the strap buzz once ("find my strap"). */
+  buzz() {
+    this.send(Cmd.RUN_HAPTICS_PATTERN, hapticsPayload(2, 1));
+  }
+
+  // ── Native events ───────────────────────────────────────────────────────────
+
+  private async onReady() {
+    log('Strap prêt, appairage…');
+    setState({ conn: 'connected' });
+    this.lastDataAt = Date.now();
+    try {
+      // THE BOND: one confirmed write. iOS pairs (just-works) as it is acknowledged.
+      await this.send(Cmd.GET_BATTERY_LEVEL, [0x00], true);
+    } catch (e) {
+      log(`Appairage échoué: ${(e as Error).message}`);
+      return;
+    }
+    this.bonded = true;
+    setState({ bonded: true });
+    if (this.handshakeDone) return;
+    this.handshakeDone = true;
+
+    this.send(Cmd.GET_HELLO_HARVARD);
+    this.send(Cmd.SET_CLOCK, setClockPayload());
+    this.send(Cmd.GET_CLOCK, []);
+    this.send(Cmd.SEND_R10_R11_REALTIME, [0x00]); // stop the ~2/s type-43 raw flood
+    this.send(Cmd.REPORT_VERSION_INFO);
+    this.send(Cmd.GET_DATA_RANGE);
+    setTimeout(() => this.requestSync('connect'), 1500);
+
+    this.periodic = setInterval(() => this.requestSync('periodic'), PERIODIC_SYNC_S * 1000);
+    this.keepAlive = setInterval(() => this.keepAliveTick(), KEEPALIVE_MS);
+    this.liveFlushTimer = setInterval(() => this.flushLive(), LIVE_FLUSH_MS);
+  }
+
+  private onDisconnected(error: string | null) {
+    log(`Déconnecté${error ? ` (${error})` : ''}`);
+    this.flushLive();
+    this.reset();
+    setState({ conn: 'idle', bonded: false, hr: null });
+    // iOS keeps a pending connect alive: re-issue it so we reconnect whenever the strap is back.
+    if (!this.intentional && getState().device) setTimeout(() => this.connect(), 3000);
+  }
+
+  private reset() {
+    this.bonded = false;
+    this.handshakeDone = false;
+    this.reassembler.reset();
+    this.backfill.stop();
+    this.drain = [];
+    if (this.periodic) clearInterval(this.periodic);
+    if (this.keepAlive) clearInterval(this.keepAlive);
+    if (this.liveFlushTimer) clearInterval(this.liveFlushTimer);
+    if (this.idleTimer) clearTimeout(this.idleTimer);
+    this.periodic = this.keepAlive = this.liveFlushTimer = this.idleTimer = null;
+    this.hrWindow = [];
+    setState({ syncing: null });
+  }
+
+  private onNotify(channel: Channel, bytes: Uint8Array) {
+    this.lastDataAt = Date.now();
+    if (channel === 'hr') return this.onStandardHR(bytes);
+    if (channel === 'battery') {
+      if (bytes.length) setState({ battery: bytes[0] });
+      return;
+    }
+    for (const frame of this.reassembler.feed(bytes)) {
+      const p = parseFrame(frame);
+      if (!p) continue;
+      this.route(p);
+      if (this.backfill.active && isOffloadFrame(frame)) {
+        this.armIdle();
+        this.drain.push(p);
+        this.pump();
+      }
+    }
+  }
+
+  private route(p: Parsed) {
+    switch (p.kind) {
+      case 'response':
+        if (p.batteryPct !== undefined) setState({ battery: Math.round(p.batteryPct) });
+        if (p.firmware) setState({ firmware: p.firmware });
+        if (p.clock !== undefined) {
+          const drift = p.clock - Math.floor(Date.now() / 1000);
+          log(`Horloge strap: dérive ${drift}s`);
+        }
+        if (p.range) log(`Historique strap: ${dayKeyOfTs(p.range.oldest)} → ${dayKeyOfTs(p.range.newest)}`);
+        break;
+      case 'event':
+        if (p.event === EventNum.WRIST_ON) setState({ worn: true });
+        if (p.event === EventNum.WRIST_OFF) setState({ worn: false });
+        if (p.event === EventNum.CHARGING_ON) setState({ charging: true });
+        if (p.event === EventNum.CHARGING_OFF) setState({ charging: false });
+        if (p.battery?.pct !== undefined) setState({ battery: Math.round(p.battery.pct) });
+        if (p.battery?.charging !== undefined) setState({ charging: p.battery.charging });
+        // Strap-as-clock: any event means "I may have new data".
+        if (!this.backfill.active) this.requestSync('strap');
+        break;
+      case 'realtime':
+        if (p.hr >= 30 && p.hr <= 220) this.ingestHr(p.hr, p.rr);
+        break;
+      case 'log':
+        break;
+      default:
+        break;
+    }
+  }
+
+  // ── Live HR (standard 0x2A37 profile) ──────────────────────────────────────
+
+  private onStandardHR(bytes: Uint8Array) {
+    const m = parseStandardHR(bytes);
+    if (!m) return;
+    if (m.hr >= 30 && m.hr <= 220) this.ingestHr(m.hr, m.rr);
+  }
+
+  private ingestHr(hr: number, rr: number[]) {
+    const now = Date.now();
+    const ts = Math.floor(now / 1000);
+    this.hrWindow.push({ t: now, v: hr });
+    this.hrWindow = this.hrWindow.filter((s) => now - s.t <= 10_000).slice(-40);
+    this.rrWindow = [...this.rrWindow, ...rr].slice(-90);
+    this.liveHr.push({ ts, bpm: hr });
+    for (const ms of rr) this.liveRr.push({ ts, ms });
+    setState({
+      hr: Math.round(median(this.hrWindow.map((s) => s.v))!),
+      liveHrv: this.rrWindow.length >= 30 ? Math.round(hrvRmssd(this.rrWindow) ?? 0) || null : null,
+      worn: true,
+    });
+  }
+
+  private async flushLive() {
+    if (this.liveHr.length === 0 && this.liveRr.length === 0) return;
+    const hr = this.liveHr;
+    const rr = this.liveRr;
+    this.liveHr = [];
+    this.liveRr = [];
+    try {
+      await insertStreams(await openDb('bloop.db'), { hr, rr });
+    } catch (e) {
+      log(`Écriture live échouée: ${(e as Error).message}`);
+    }
+  }
+
+  // ── Historical offload ─────────────────────────────────────────────────────
+
+  private requestSync(trigger: SyncTrigger) {
+    if (!this.bonded || !this.handshakeDone || this.backfill.active) return;
+    const now = Date.now() / 1000;
+    const elapsed = now - this.lastSyncAttempt;
+    const floor = trigger === 'manual' ? 0 : trigger === 'periodic' ? PERIODIC_SYNC_S - 30 : EVENT_SYNC_FLOOR_S;
+    if (elapsed < floor) return;
+    this.lastSyncAttempt = now;
+    openDb('bloop.db').then((db) => kvSet(db, 'lastSyncAttempt', now));
+    log(`Synchro (${trigger})`);
+    this.backfill.begin();
+    setState({ syncing: { records: 0 } });
+    // Payload MUST be [0x00]: an empty payload yields no records.
+    this.send(Cmd.SEND_HISTORICAL_DATA, [0x00], true).catch(() => this.endSync('write failed'));
+    this.armIdle();
+  }
+
+  private armIdle() {
+    if (this.idleTimer) clearTimeout(this.idleTimer);
+    this.idleTimer = setTimeout(() => this.endSync('timeout'), BACKFILL_IDLE_MS);
+  }
+
+  /** Serial drain: preserves START → records → END ordering across awaits. */
+  private async pump() {
+    if (this.draining) return;
+    this.draining = true;
+    try {
+      while (this.drain.length) {
+        const p = this.drain.shift()!;
+        let done = false;
+        try {
+          done = await this.backfill.ingest(p);
+        } catch (e) {
+          log(`Chunk non sauvegardé (pas d'ack): ${(e as Error).message}`);
+          this.endSync('error');
+          return;
+        }
+        setState({ syncing: this.backfill.active ? { records: this.backfill.records } : null });
+        if (done) {
+          await this.endSync('complete');
+          return;
+        }
+      }
+    } finally {
+      this.draining = false;
+    }
+  }
+
+  private async endSync(reason: 'complete' | 'timeout' | 'error' | 'write failed') {
+    if (this.idleTimer) clearTimeout(this.idleTimer);
+    this.idleTimer = null;
+    const records = this.backfill.records;
+    const oldest = this.backfill.oldestTs;
+    this.backfill.stop();
+    this.drain = [];
+    setState({ syncing: null });
+    log(`Synchro terminée (${reason}), ${records} enregistrements`);
+    await this.flushLive();
+    if (reason === 'complete' || records > 0) {
+      const now = Math.floor(Date.now() / 1000);
+      setState({ lastSync: now });
+      await saveSetting('lastSync', now);
+      await recompute(oldest !== null ? dayKeyOfTs(oldest) : undefined);
+    }
+  }
+
+  private keepAliveTick() {
+    if (!this.bonded) return;
+    if (Date.now() - this.lastDataAt > STALL_S * 1000) {
+      log('Aucune donnée depuis 2 min, relance du lien');
+      WhoopBle?.disconnect(); // onDisconnected → auto-reconnect
+      return;
+    }
+    if (!this.backfill.active) this.send(Cmd.GET_BATTERY_LEVEL, []);
+  }
+
+  // ── Writes ─────────────────────────────────────────────────────────────────
+
+  /** Serialized writes (strict order on the wire). */
+  private send(cmd: CmdCode, payload: number[] = [0x00], withResponse = false): Promise<void> {
+    const ble = WhoopBle;
+    if (!ble) return Promise.reject(new Error('BLE unavailable'));
+    const run = () => {
+      this.seq = (this.seq + 1) & 0xff;
+      const frame = commandFrame(cmd, this.seq, payload);
+      if (cmd !== Cmd.GET_BATTERY_LEVEL && cmd !== Cmd.HISTORICAL_DATA_RESULT) log(`→ ${cmdName(cmd)}`);
+      return ble.write(toBase64(frame), withResponse);
+    };
+    const p = this.writeChain.then(run, run);
+    this.writeChain = p.catch(() => undefined);
+    return p;
+  }
+}
+
+export const strap = new StrapClient();

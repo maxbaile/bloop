@@ -1,56 +1,69 @@
-# Welcome to your Expo app 👋
+# Bloop
 
-This is an [Expo](https://expo.dev) project created with [`create-expo-app`](https://www.npmjs.com/package/create-expo-app).
+Compagnon **100 % hors ligne** pour bracelet WHOOP 4.0, en React Native / Expo.
+Le système de [NOOP](https://github.com/muftiarfan/noop) (Bluetooth direct, données locales, calculs sur l'appareil),
+avec une expérience épurée : trois cadrans (Sommeil, Recovery, Strain), des détails en un tap, rien de plus.
 
-## Get started
+> Projet indépendant, non affilié à WHOOP, Inc. Pas un dispositif médical : tous les scores sont des estimations.
 
-1. Install dependencies
+## Démarrer
 
-   ```bash
-   npm install
-   ```
-
-2. Start the app
-
-   ```bash
-   npx expo start
-   ```
-
-In the output, you'll find options to open the app in a
-
-- [development build](https://docs.expo.dev/develop/development-builds/introduction/)
-- [Android emulator](https://docs.expo.dev/workflow/android-studio-emulator/)
-- [iOS simulator](https://docs.expo.dev/workflow/ios-simulator/)
-- [Expo Go](https://expo.dev/go), a limited sandbox for trying out app development with Expo
-
-You can start developing by editing the files inside the **src/app** directory. This project uses [file-based routing](https://docs.expo.dev/router/introduction).
-
-## Get a fresh project
-
-When you're ready, run:
+Le Bluetooth demande un **development build sur un vrai iPhone** (ni Expo Go, ni simulateur).
+Le mode démo, lui, tourne partout.
 
 ```bash
-npm run reset-project
+bun install
+bunx expo run:ios --device        # build local (Xcode) sur l'iPhone branché
+# ou : bunx eas-cli build --profile development --platform ios
+bun test src/lib                  # tests protocole + algorithmes
+bunx tsc --noEmit && bunx expo lint
 ```
 
-This command will move the starter code to the **example** directory and create a blank **src/app** directory where you can start developing.
+Avant d'appairer : ferme l'app officielle (ou NOOP) sur le téléphone. Le bracelet ne parle qu'à un appareil à la fois.
 
-### Other setup steps
+## Architecture
 
-- To set up ESLint for linting, run `npx expo lint`, or follow our guide on ["Using ESLint and Prettier"](https://docs.expo.dev/guides/using-eslint/)
-- If you'd like to set up unit testing, follow our guide on ["Unit Testing with Jest"](https://docs.expo.dev/develop/unit-testing/)
-- Learn more about the TypeScript setup in this template in our guide on ["Using TypeScript"](https://docs.expo.dev/guides/typescript/)
+```
+modules/whoop-ble/          Module natif Swift (CoreBluetooth) : scan, connexion, notify, write. Rien d'autre.
+src/lib/protocol/           Protocole WHOOP 4.0 en TS pur : CRC8/CRC32, trames, réassemblage, décodage, commandes sûres
+src/lib/ble/                Cycle de vie : bond → handshake → synchro historique (safe-trim) → keep-alive
+src/lib/db/                 SQLite (expo-sqlite) : flux bruts 1 Hz + résultats journaliers
+src/lib/analytics/          Algorithmes purs : HRV, sommeil + phases, Recovery, Strain, calories, activités
+src/lib/demo/               Simulateur physiologique : le mode démo passe par le vrai moteur d'analyse
+src/app/                    Écrans (Expo Router)
+tools/                      Capture Mac en lecture seule + décodage, pour valider sur de vraies trames
+```
 
-## Learn more
+Flux : bracelet → `WhoopBle` (octets base64) → `Reassembler` → `parseFrame` → SQLite → `analyzeDay` → écrans.
 
-To learn more about developing your project with Expo, look at the following resources:
+### Invariants importants
 
-- [Expo documentation](https://docs.expo.dev/): Learn fundamentals, or go into advanced topics with our [guides](https://docs.expo.dev/guides).
-- [Learn Expo tutorial](https://docs.expo.dev/tutorial/introduction/): Follow a step-by-step tutorial where you'll create a project that runs on Android, iOS, and the web.
+- **Safe-trim** : un bloc d'historique n'est acquitté (ce qui autorise le bracelet à l'effacer) qu'**après** écriture en base.
+- **Commandes destructives impossibles** : `commandFrame` refuse tout opcode hors liste blanche (pas de FORCE_TRIM, REBOOT, DFU…).
+- **Handshake une seule fois par connexion** : le renvoyer pendant une synchro bloque le bracelet.
 
-## Join the community
+## Algorithmes (estimations transparentes)
 
-Join our community of developers creating universal apps.
+| Score | Méthode |
+|---|---|
+| Sommeil | Actigraphie (immobilité du vecteur gravité) + confirmation FC ; phases par percentiles FC / RMSSD / mouvement |
+| Performance sommeil | Sommeil obtenu ÷ besoin (base + dette + effort de la veille) |
+| Recovery | z-scores vs ta base 30 j : VFC 60 %, FC repos 20 %, sommeil 15 % → logistique 0–100. Calibrage 4 nuits |
+| Strain | TRIMP d'Edwards sur %FC de réserve (+ activité légère), échelle log 0–21 |
+| Calories | Keytel (2005) à l'effort, Mifflin–St Jeor au repos |
 
-- [Expo on GitHub](https://github.com/expo/expo): View our open source platform and contribute.
-- [Discord community](https://chat.expo.dev): Chat with Expo users and ask questions.
+SpO₂, température cutanée et fréquence respiratoire arrivent en valeurs ADC brutes. Leur conversion n'est pas publique,
+donc elles sont décodées mais pas encore affichées.
+
+## Valider le décodeur sur ton bracelet (Mac)
+
+```bash
+python3 -m venv .venv && .venv/bin/pip install bleak
+.venv/bin/python tools/capture.py --seconds 60   # lecture seule : n'acquitte jamais → l'historique reste sur le bracelet
+bun tools/decode-capture.ts capture.jsonl
+```
+
+## Crédits
+
+Protocole documenté par la communauté : `johnmiddleton12/my-whoop` (4.0), `b-nnett/goose` (5.0), NOOP.
+Ces dépôts n'ont pas de licence : Bloop est une réécriture indépendante à partir des faits du protocole et des méthodes publiées.

@@ -1,0 +1,102 @@
+/**
+ * Pure, DB-free daily analysis. Given a local day and the raw streams around it, produce the
+ * day's metrics, its sleep sessions and detected workouts.
+ *
+ * Day model (simple and predictable):
+ *  - Sleep & recovery of day D come from the main sleep that ENDS on D.
+ *  - Strain, calories and zones of day D cover local midnight → midnight (or now).
+ */
+import { baselineStatus, recoveryScore, rollingBaseline } from './recovery';
+import { detectSleep } from './sleep';
+import { calories, strain, zoneSeconds } from './strain';
+import { max, mean, percentile, window } from './stats';
+import { detectWorkouts } from './workouts';
+import type { DayMetrics, GravitySample, HRSample, Profile, RRSample, SleepSession, Workout } from './types';
+
+export type DayHistory = Pick<DayMetrics, 'day' | 'hrv' | 'restingHr' | 'strain' | 'sleepNeed' | 'sleepMinutes'>;
+
+export type DayInput = {
+  day: string;
+  dayStart: number;
+  dayEnd: number;
+  now: number;
+  hr: HRSample[];
+  rr: RRSample[];
+  gravity: GravitySample[];
+  profile: Profile;
+  maxHr: number;
+  /** Previous days, oldest first, NOT including `day`. */
+  history: DayHistory[];
+};
+
+export type DayResult = { metrics: DayMetrics; sleeps: SleepSession[]; workouts: Workout[] };
+
+const LOOKBACK = 12 * 3600;
+
+export function sleepNeedMinutes(profile: Profile, prev: DayHistory | undefined, napMinutes: number): number {
+  let need = profile.sleepNeedHours * 60;
+  if (prev?.strain != null && prev.strain > 10) need += Math.min(45, (prev.strain - 10) * 5);
+  if (prev?.sleepNeed != null && prev.sleepMinutes != null) {
+    need += Math.min(60, Math.max(0, 0.3 * (prev.sleepNeed - prev.sleepMinutes)));
+  }
+  return Math.round(need - Math.min(napMinutes, 60) * 0.5);
+}
+
+export function analyzeDay(input: DayInput): DayResult {
+  const { day, dayStart, dayEnd, now, profile, maxHr, history } = input;
+  const until = Math.min(dayEnd, now);
+  const winFrom = dayStart - LOOKBACK;
+
+  // Sleep: sessions that end inside this day and are complete (not cut by the window edge).
+  const sessions = detectSleep(
+    winFrom,
+    until,
+    window(input.hr, winFrom, until),
+    window(input.rr, winFrom, until),
+    window(input.gravity, winFrom, until),
+  ).filter((s) => s.end >= dayStart && s.end < until - 120);
+
+  const nights = sessions.filter((s) => !s.isNap);
+  const main = nights.reduce<SleepSession | null>((b, s) => (!b || s.asleep > b.asleep ? s : b), null);
+  const sleeps = sessions.map((s) => (s === main ? s : { ...s, isNap: true }));
+  const napMinutes = sleeps.filter((s) => s.isNap).reduce((m, s) => m + s.asleep, 0);
+
+  const prev = history[history.length - 1];
+  const sleepNeed = main ? sleepNeedMinutes(profile, prev, napMinutes) : null;
+  const sleepPerformance =
+    main && sleepNeed ? Math.min(1, (main.asleep + napMinutes) / sleepNeed) : null;
+
+  const hrvBaseline = rollingBaseline(history.map((h) => h.hrv), 'hrv');
+  const rhrBaseline = rollingBaseline(history.map((h) => h.restingHr), 'rhr');
+  const nightsOfData = history.filter((h) => h.hrv !== null).length + (main?.hrv != null ? 1 : 0);
+
+  const hrv = main?.hrv ?? null;
+  const restingHr = main?.restingHr ?? null;
+  const recovery = recoveryScore({ hrv, restingHr, sleepPerformance, hrvBaseline, rhrBaseline });
+
+  // Strain & energy over the calendar day.
+  const dayHr = window(input.hr, dayStart, until);
+  const bpm = dayHr.map((s) => s.bpm);
+  const rhrForLoad =
+    restingHr ?? (rhrBaseline ? Math.round(rhrBaseline.mean) : null) ?? Math.round(percentile(bpm, 5) ?? 60);
+  const dayStrain = dayHr.length > 0 ? Math.round(strain(dayHr, rhrForLoad, maxHr) * 10) / 10 : null;
+
+  const metrics: DayMetrics = {
+    day,
+    recovery,
+    strain: dayStrain,
+    sleepPerformance: sleepPerformance === null ? null : Math.round(sleepPerformance * 100),
+    sleepNeed,
+    sleepMinutes: main ? Math.round(main.asleep + napMinutes) : null,
+    hrv,
+    restingHr,
+    calories: Math.round(calories(dayHr, profile, rhrForLoad, maxHr, until - dayStart)),
+    avgHr: bpm.length ? Math.round(mean(bpm)!) : null,
+    maxHr: max(bpm),
+    zones: zoneSeconds(dayHr, maxHr),
+    baselineStatus: baselineStatus(hrvBaseline?.n ?? 0),
+    nightsOfData,
+  };
+
+  return { metrics, sleeps, workouts: detectWorkouts(dayHr, rhrForLoad, maxHr, profile) };
+}
