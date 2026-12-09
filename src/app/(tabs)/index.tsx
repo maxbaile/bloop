@@ -1,7 +1,7 @@
 import * as Haptics from 'expo-haptics';
 import { router } from 'expo-router';
 import type { SFSymbol } from 'expo-symbols';
-import { useState, type ReactNode } from 'react';
+import { useState } from 'react';
 import { ActionSheetIOS, Alert, Platform, Pressable, Text, useWindowDimensions, View } from 'react-native';
 import { GestureDetector, usePanGesture } from 'react-native-gesture-handler';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -11,7 +11,7 @@ import { Ring } from '@/components/ring';
 import { StrainRecoveryChart } from '@/components/strain-recovery-chart';
 import { STRESS_COLOR, STRESS_LABEL } from '@/components/stress';
 import { Body, Label, Num } from '@/components/text';
-import { Card, Icon, Pill, Screen } from '@/components/ui';
+import { Card, Icon, Pill, Screen, Tile } from '@/components/ui';
 import { useDay } from '@/hooks/use-day';
 import { useHealth } from '@/hooks/use-health';
 import { useNow } from '@/hooks/use-now';
@@ -26,9 +26,6 @@ import { useApp } from '@/lib/store';
 import { C, recoveryColor, S } from '@/theme';
 
 // Sampled from WHOOP's 2025 home: a slate page, lighter flat cards.
-const PAGE_TOP = '#212A31';
-const PAGE = '#131719';
-const TILE = '#292D30';
 const TRACK = '#30373C';
 
 export default function Home() {
@@ -71,7 +68,7 @@ export default function Home() {
   const evening = !isToday || nowMin >= 18 * 60;
 
   return (
-    <Screen glow={PAGE_TOP} bg={PAGE} overlay={<AddButton />}>
+    <Screen glow={C.pageTop} bg={C.page} overlay={<AddButton />}>
       <Header day={day} onPrev={() => go(-1)} onNext={isToday ? undefined : () => go(1)} />
 
       <GestureDetector gesture={swipe}>
@@ -209,18 +206,6 @@ export default function Home() {
   );
 }
 
-/** A flat WHOOP panel; pressable when given `onPress`. */
-function Tile({ children, onPress, style }: { children: ReactNode; onPress?: () => void; style?: object }) {
-  const base = { backgroundColor: TILE, borderRadius: 12, padding: S.lg };
-  return onPress ? (
-    <Pressable onPress={onPress} style={({ pressed }) => [base, style, { opacity: pressed ? 0.75 : 1 }]}>
-      {children}
-    </Pressable>
-  ) : (
-    <View style={[base, style]}>{children}</View>
-  );
-}
-
 function Header({ day, onPrev, onNext }: { day: string; onPrev: () => void; onNext?: () => void }) {
   const name = useApp((s) => s.profile.name);
   const battery = useApp((s) => s.battery);
@@ -230,7 +215,7 @@ function Header({ day, onPrev, onNext }: { day: string; onPrev: () => void; onNe
   return (
     <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
       <Pressable onPress={() => router.push('/profile')} hitSlop={10} accessibilityLabel="Profil">
-        <View style={{ width: 34, height: 34, borderRadius: 17, backgroundColor: '#4A5258', alignItems: 'center', justifyContent: 'center' }}>
+        <View style={{ width: 34, height: 34, borderRadius: 17, backgroundColor: C.avatar, alignItems: 'center', justifyContent: 'center' }}>
           <Text style={{ color: C.text, fontSize: 15, fontWeight: '700' }}>{initials}</Text>
         </View>
       </Pressable>
