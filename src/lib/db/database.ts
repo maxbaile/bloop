@@ -9,8 +9,6 @@ import type { DayMetrics, GravitySample, HRSample, RRSample, SkinSample, SleepSe
 
 export type DB = SQLite.SQLiteDatabase;
 
-const SCHEMA_VERSION = 6;
-
 const MIGRATION_1 = `
 PRAGMA journal_mode = WAL;
 CREATE TABLE IF NOT EXISTS hr (ts INTEGER PRIMARY KEY NOT NULL, bpm INTEGER NOT NULL) WITHOUT ROWID;
@@ -74,7 +72,8 @@ export function openDb(name: 'bloop.db' | 'bloop-demo.db'): Promise<DB> {
       const from = row?.user_version ?? 0;
       // One transaction per step, version bump included: an interrupted migration rolls back whole
       // and simply runs again at the next launch.
-      for (let v = from; v < SCHEMA_VERSION; v++) {
+      // The schema version is the number of migrations: appending one is all it takes to run it.
+      for (let v = from; v < MIGRATIONS.length; v++) {
         try {
           await db.execAsync(`BEGIN IMMEDIATE; ${MIGRATIONS[v]} PRAGMA user_version = ${v + 1}; COMMIT;`);
         } catch (e) {
