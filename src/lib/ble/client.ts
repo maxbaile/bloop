@@ -14,7 +14,7 @@ import { AppState as RNAppState } from 'react-native';
 
 import { WhoopBle, type Channel } from '@modules/whoop-ble';
 import { formatAlarm, goodMomentToWake, wakeToArm } from '@/lib/alarm';
-import { anchorLive, RECENT_WINDOW_S, recentHrv } from '@/lib/analytics/hrv';
+import { anchorLive, RECENT_MAX_AGE_S, RECENT_WINDOW_S, recentHrv } from '@/lib/analytics/hrv';
 import { median } from '@/lib/analytics/stats';
 import type { HRSample, RRSample } from '@/lib/analytics/types';
 import { clock as clockText, dayKeyOfTs } from '@/lib/dates';
@@ -553,9 +553,14 @@ class StrapClient {
     sampleDevices();
     if (this.nightHr[0].ts < ts - NIGHT_HR_S) this.nightHr = this.nightHr.filter((s) => s.ts >= ts - NIGHT_HR_S);
     for (const ms of rr) this.liveRr.push({ ts, ms });
+    // The synced window ages between syncs (every 15 min, longer if one fails): drop it once too old,
+    // so neither the tile nor the live stress keeps using it.
+    const hrvAt = getState().liveHrvAt;
+    const hrvExpired = hrvAt !== null && ts - hrvAt > RECENT_MAX_AGE_S;
     setState({
       hr: Math.round(median(this.hrWindow.map((s) => s.v))!),
       hrAt: now,
+      ...(hrvExpired ? { liveHrv: null, liveHrvAt: null } : {}),
       worn: true,
     });
   }
