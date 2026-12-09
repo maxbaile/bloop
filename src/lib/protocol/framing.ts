@@ -45,23 +45,40 @@ export class Reassembler {
   private buf = new Uint8Array(0);
 
   feed(fragment: Uint8Array): Uint8Array[] {
+    return this.feedMarked(fragment).filter((f): f is Uint8Array => f !== null);
+  }
+
+  /**
+   * Like feed, with a `null` in arrival order wherever bytes were thrown away (a frame whose
+   * header CRC8 or length was damaged, or bytes between frames): data was lost there, and a
+   * history chunk containing it must not be acknowledged.
+   */
+  feedMarked(fragment: Uint8Array): (Uint8Array | null)[] {
     const merged = new Uint8Array(this.buf.length + fragment.length);
     merged.set(this.buf, 0);
     merged.set(fragment, this.buf.length);
     let buf = merged;
-    const out: Uint8Array[] = [];
+    const out: (Uint8Array | null)[] = [];
+    const lost = () => {
+      if (out[out.length - 1] !== null) out.push(null);
+    };
 
     for (;;) {
       const sof = buf.indexOf(SOF);
       if (sof < 0) {
+        if (buf.length) lost();
         buf = new Uint8Array(0);
         break;
       }
-      if (sof > 0) buf = buf.subarray(sof);
+      if (sof > 0) {
+        lost();
+        buf = buf.subarray(sof);
+      }
       if (buf.length < 4) break;
       const length = buf[1] | (buf[2] << 8);
       const headerOK = crc8([buf[1], buf[2]]) === buf[3] && length >= 7 && length + 4 <= MAX_FRAME;
       if (!headerOK) {
+        lost();
         buf = buf.subarray(1); // false SOF: resync on the next 0xAA
         continue;
       }

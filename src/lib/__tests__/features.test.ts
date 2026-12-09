@@ -1,7 +1,7 @@
 /// <reference types="bun" />
 import { describe, expect, test } from 'bun:test';
 
-import { DEFAULT_ALARM, goodMomentToWake, nextWake } from '@/lib/alarm';
+import { DEFAULT_ALARM, goodMomentToWake, nextWake, wakeToArm } from '@/lib/alarm';
 import { journalImpacts, type JournalAnswer } from '@/lib/analytics/journal';
 import { ACTIVITY, NO_DATA, stressDay, stressLevel, stressValue } from '@/lib/analytics/stress';
 import { DEFAULT_PROFILE, type HRSample, type SleepSession } from '@/lib/analytics/types';
@@ -83,6 +83,19 @@ describe('sleep edges', () => {
   });
 });
 
+describe('sleep worn evidence', () => {
+  test('a still strap without heart rate (off-wrist on a table) is not sleep', () => {
+    const t0 = 1_796_000_000;
+    const hr: HRSample[] = [];
+    const g: { ts: number; x: number; y: number; z: number }[] = [];
+    for (let t = 0; t < 9 * 3600; t++) {
+      g.push({ ts: t0 + t, x: 0, y: 0, z: 1 });
+      if (t >= 8 * 3600) hr.push({ ts: t0 + t, bpm: 75 }); // put back on for the last hour
+    }
+    expect(detectSleep(t0, t0 + 9 * 3600, hr, [], g).filter((s) => !s.isNap)).toHaveLength(0);
+  });
+});
+
 describe('protocol hardening', () => {
   test('a short history frame never reads its CRC as data', () => {
     // [type 47, version 24, …] cut before the HR byte, CRCs valid.
@@ -118,6 +131,16 @@ describe('journal', () => {
 describe('smart alarm', () => {
   test('SET_ALARM_TIME is the 9-byte WHOOP 4.0 form', () => {
     expect(setAlarmPayload(0x01020304)).toEqual([1, 4, 3, 2, 1, 0, 0, 0, 0]);
+  });
+
+  test('re-arming in the last minute keeps the imminent wake, not tomorrow\'s', () => {
+    const s = { ...DEFAULT_ALARM, enabled: true, hour: 7, minute: 0 };
+    const seven = new Date(2026, 11, 9, 7, 0).getTime() / 1000;
+    const tomorrow = new Date(2026, 11, 10, 7, 0).getTime() / 1000;
+    expect(wakeToArm(s, seven - 30, seven, 0)).toBe(seven); // reconnect at 06:59:30
+    expect(wakeToArm(s, seven + 5, seven, seven)).toBe(tomorrow); // it rang: next one
+    expect(wakeToArm(s, seven - 30, null, 0)).toBe(tomorrow); // nothing armed: as before
+    expect(wakeToArm({ ...s, hour: 8 }, seven - 30, seven, 0)).toBe(seven + 3600); // settings changed
   });
 
   test('next wake skips inactive days and times already past', () => {

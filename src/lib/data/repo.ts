@@ -4,7 +4,7 @@
  */
 import type { Profile } from '@/lib/analytics/types';
 import { DEFAULT_ALARM, type AlarmSettings } from '@/lib/alarm';
-import { exportToHealth } from '@/lib/health';
+import { exportToHealth, noteDaysRecomputed } from '@/lib/health';
 import { afterRecompute, refreshScheduled } from '@/lib/notifications';
 import { DEFAULT_NOTIF, type NotifSettings } from '@/lib/notifications/messages';
 import { addDays, dayKeyOfTs, todayKey } from '@/lib/dates';
@@ -67,8 +67,8 @@ const DEMO_SEED_VERSION = 3;
 
 let recomputing: Promise<void> | null = null;
 
-/** Bump when the engine gains a metric that past days should get (2: night vitals, 3: HR-anchored R-R, 4: beat continuity, 5: awake-in-bed edges, 3-h night, 6: workouts need motion, naps need a resting HR). */
-const ANALYTICS_VERSION = 6;
+/** Bump when the engine gains a metric that past days should get (2: night vitals, 3: HR-anchored R-R, 4: beat continuity, 5: awake-in-bed edges, 3-h night, 6: HR coverage required, 7: workouts need motion, naps need a resting HR). */
+const ANALYTICS_VERSION = 7;
 
 /** Recompute the last 30 days once after an engine upgrade, else from `fallbackDay`. */
 export async function recomputeAfterUpgrade(fallbackDay: string) {
@@ -97,6 +97,7 @@ export async function recompute(fromDay?: string) {
       setState({ recompute: done < total ? { done, total } : null }),
     );
     log(`Analyse ${from} → aujourd'hui en ${Date.now() - t0} ms`);
+    await noteDaysRecomputed(db, from);
     bumpData();
     await afterRecompute().catch((e) => log(`Notifications : ${(e as Error).message}`));
     exportToHealth();

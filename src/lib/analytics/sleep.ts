@@ -26,6 +26,8 @@ const STILL_FRAC = 0.7;
 const BRIDGE = 30; // epochs (15 min) of wake bridged inside a session
 const GAP = 20 * 60; // s: data gap that breaks a session
 const MIN_NIGHT = 180; // min in bed: a shorter session is a nap (a 47-min doze before bed was taken for the night)
+/** Share of a session's epochs that must carry HR (off-wrist stillness has none). */
+const MIN_HR_COVERAGE = 0.5;
 const EDGE_BLOCK = 10; // epochs (5 min) tested at the session edges
 const AWAKE_HR = 1.2; // edge block HR above 120 % of the sleeping HR (and +10 bpm): awake in bed
 const MIN_NAP = 20; // min
@@ -295,6 +297,9 @@ export function detectSleep(
     if (minutes < MIN_NAP) continue;
     const sub = ep.slice(run.a, run.b);
     const runHr = valid(sub.map((e) => e.hr));
+    // Worn evidence: a strap left on a table is perfectly still but records no HR (hr = 0 is
+    // dropped at decode). Without HR on most of the run it is not sleep.
+    if (runHr.length < MIN_HR_COVERAGE * sub.length) continue;
     if (dayMedianHr !== null && runHr.length >= 10 && mean(runHr)! > 1.05 * dayMedianHr) continue;
 
     const start = sub[0].ts;

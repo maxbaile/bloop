@@ -67,7 +67,8 @@ export default function More() {
 
   const switchMode = () => {
     if (mode === 'demo') {
-      setMode('strap').then(() => strap.start());
+      // Alarm settings may have changed while exploring the demo: store them on the strap now.
+      setMode('strap').then(() => strap.start()).then(() => strap.armAlarm());
     } else {
       Alert.alert('Passer en mode démo ?', 'Tes données réelles restent sur le téléphone, intactes.', [
         { text: 'Annuler', style: 'cancel' },
