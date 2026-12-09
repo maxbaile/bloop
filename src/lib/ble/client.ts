@@ -14,7 +14,7 @@ import { AppState as RNAppState } from 'react-native';
 
 import { WhoopBle, type Channel } from '@modules/whoop-ble';
 import { formatAlarm, goodMomentToWake, wakeToArm } from '@/lib/alarm';
-import { anchorLive, hrvRmssd, RECENT_WINDOW_S, recentHrv } from '@/lib/analytics/hrv';
+import { anchorLive, RECENT_WINDOW_S, recentHrv } from '@/lib/analytics/hrv';
 import { median } from '@/lib/analytics/stats';
 import type { HRSample, RRSample } from '@/lib/analytics/types';
 import { clock as clockText, dayKeyOfTs } from '@/lib/dates';
@@ -52,8 +52,6 @@ type SyncTrigger = 'connect' | 'periodic' | 'strap' | 'foreground' | 'manual';
 const COMMAND_GAP_MS = 250;
 const SMART_WAKE_CHECK_MS = 30_000;
 const NIGHT_HR_S = 70 * 60;
-/** A synced HRV value older than this yields to the live-beat fallback. */
-const HRV_STALE_S = 90;
 
 class StrapClient {
   private started = false;
@@ -72,8 +70,7 @@ class StrapClient {
   private generation = 0;
 
   private hrWindow: { t: number; v: number }[] = [];
-  /** Last live beats (HR-anchored, `gap` where one was dropped); emptied on every disconnect. */
-  private rrWindow: RRSample[] = [];
+  /** The last live packet ended on a rejected interval (diagnostic counts only). */
   private liveGap = false;
   private liveHr: HRSample[] = [];
   private liveRr: RRSample[] = [];
@@ -434,7 +431,6 @@ class StrapClient {
     if (this.idleTimer) clearTimeout(this.idleTimer);
     this.periodic = this.keepAlive = this.liveFlushTimer = this.idleTimer = null;
     this.hrWindow = [];
-    this.rrWindow = [];
     this.liveGap = false;
     setState({ syncing: null, liveHrv: null, liveHrvAt: null });
   }
@@ -546,8 +542,6 @@ class StrapClient {
     const { beats, endsDropped } = anchorLive(rr, hr, ts, this.liveGap);
     this.liveGap = endsDropped;
     if (rr.length) countLiveRr(rr.length, beats.length);
-    // Two minutes at most: live HRV never spans an old stretch of beats.
-    this.rrWindow = [...this.rrWindow.filter((b) => b.ts > ts - 120), ...beats].slice(-90);
     this.liveHr.push({ ts, bpm: hr });
     this.nightHr.push({ ts, bpm: hr });
     // Smart alarm runs off the beat stream, not timers: iOS may freeze JS timers in the
@@ -559,14 +553,9 @@ class StrapClient {
     sampleDevices();
     if (this.nightHr[0].ts < ts - NIGHT_HR_S) this.nightHr = this.nightHr.filter((s) => s.ts >= ts - NIGHT_HR_S);
     for (const ms of rr) this.liveRr.push({ ts, ms });
-    // Live beats are sparse (most are lost): only a fallback when the synced value is missing or stale.
-    const live = this.rrWindow.length >= 30 ? Math.round(hrvRmssd(this.rrWindow) ?? 0) || null : null;
-    const st = getState();
-    const histFresh = st.liveHrv !== null && st.liveHrvAt !== null && ts - st.liveHrvAt <= HRV_STALE_S;
     setState({
       hr: Math.round(median(this.hrWindow.map((s) => s.v))!),
       hrAt: now,
-      ...(live !== null && !histFresh ? { liveHrv: live, liveHrvAt: ts } : {}),
       worn: true,
     });
   }
@@ -576,7 +565,9 @@ class StrapClient {
     try {
       const { rr, hr } = await recentRrHr(await openDb('bloop.db'), RECENT_WINDOW_S);
       const r = recentHrv(rr, hr, Math.floor(Date.now() / 1000));
-      if (r) setState({ liveHrv: r.value, liveHrvAt: r.at });
+      // Live beats can't stand in: the realtime stream loses most of them (≈14 R-R/min at 88 bpm
+      // measured), so their successive differences span skipped beats. No fresh window → "—".
+      setState({ liveHrv: r?.value ?? null, liveHrvAt: r?.at ?? null });
     } catch {
       // keep the previous value
     }
