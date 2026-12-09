@@ -42,6 +42,7 @@ export function StressDayChart({
   to,
   width,
   zoomable,
+  hourTicks,
 }: {
   points: CurvePoint[];
   bands: Band[];
@@ -50,6 +51,8 @@ export function StressDayChart({
   width: number;
   /** Today only: zoom on the last 4 hours. */
   zoomable?: boolean;
+  /** Ticks on whole hours (a night) instead of thirds of the window (a rolling day). */
+  hourTicks?: boolean;
 }) {
   const [zoom, setZoom] = useState(false);
   const t0 = zoom ? to - ZOOM_S : from;
@@ -76,9 +79,14 @@ export function StressDayChart({
   }
   const last = [...points].reverse().find((p) => p.v !== null);
 
+  const every = span > 8 * 3600 ? 4 * 3600 : 2 * 3600;
+  const hourly: number[] = [];
+  for (let t = Math.ceil((t0 + 1800) / every) * every; t < to - 1800; t += every) hourly.push(t);
   const ticks = zoom
     ? [1, 2, 3].map((h) => t0 + h * 3600)
-    : [1, 2].map((k) => t0 + (k * span) / 3);
+    : hourTicks
+      ? hourly
+      : [1, 2].map((k) => t0 + (k * span) / 3);
   const seg = (x1: number, y1: number, x2: number, y2: number) =>
     Skia.PathBuilder.Make().moveTo(x1, y1).lineTo(x2, y2).build();
   const shown = bands

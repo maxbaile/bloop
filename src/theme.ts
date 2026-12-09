@@ -19,10 +19,10 @@ export const C = {
   red: '#FF3B4E',
   strain: '#0093E7',
   sleep: '#8FB0CE',
-  deep: '#6E5BFF',
-  rem: '#C25BFF',
-  light: '#8FB0CE',
-  wake: '#E8EDF2',
+  deep: '#F08CEB',
+  rem: '#A54EEA',
+  light: '#A39BF2',
+  wake: '#D6D9DC',
 } as const;
 
 export const bandColor: Record<RecoveryBand, string> = { green: C.green, yellow: C.yellow, red: C.red };

@@ -11,6 +11,10 @@ import { anchorLive, anchorRR } from '@/lib/analytics/hrv';
 import { detectSleep } from '@/lib/analytics/sleep';
 import { breakdown, change, curve, summary } from '@/lib/analytics/stress-view';
 import { strainBand, strainInsight } from '@/lib/analytics/strain-view';
+import { consistency, eveningMinutes, highStressShare, levelOf, sleepInsight, THRESHOLDS, typicalRange, wakeSpans } from '@/lib/analytics/sleep-view';
+import { sleepNeedParts } from '@/lib/analytics/engine';
+import { breakdownCounts, periodAverage, periodRange, rangeLabel, trendPoints } from '@/lib/analytics/trend-view';
+import { deviation, recoveryInsight } from '@/lib/analytics/recovery-view';
 import { zoneSeconds } from '@/lib/analytics/strain';
 import { buildFrame } from '@/lib/protocol/framing';
 import { parseFrame } from '@/lib/protocol/parse';
@@ -344,5 +348,114 @@ describe('strain view', () => {
       'Un effort compris entre 14,0 et 17,9 est considéré comme intense. Ton système cardiovasculaire a travaillé dur.',
     );
     expect(strainInsight(8, [10, 14])).toContain('en dessous de ton objectif du jour (10,0 à 14,0)');
+  });
+});
+
+describe('sleep and recovery views', () => {
+  test('levels and regularity', () => {
+    expect(levelOf(74, THRESHOLDS.hours)).toBe('ok');
+    expect(levelOf(0, THRESHOLDS.highStress, true)).toBe('optimal');
+    const at = (d: number, h: number, m = 0) => new Date(2026, 11, d, h, m).getTime() / 1000;
+    const same = [8, 9, 10, 11].map((d) => ({ start: at(d - 1, 23), end: at(d, 7) }));
+    expect(consistency(same)).toBe(100);
+    // 23:00 and 00:30 bedtimes are 90 min apart, not 22.5 h.
+    const shifted = [{ start: at(7, 23), end: at(8, 7) }, { start: at(9, 0, 30), end: at(9, 7) }];
+    expect(consistency(shifted)).toBe(Math.round(100 - 0.9 * (Math.sqrt(4050) / 2)));
+  });
+
+  test('high stress share in the night', () => {
+    const series = [0.5, 2.5, -1, 1, 2.2, 0];
+    expect(highStressShare([{ start: 0, series }], { start: 300, end: 1500 })).toBe(67);
+    expect(highStressShare([{ start: 0, series }], { start: 2000, end: 3000 })).toBe(null);
+  });
+
+  test('insights', () => {
+    expect(
+      sleepInsight('ok', [
+        { level: 'ok', better: 'plus d’heures de sommeil' },
+        { level: 'low', better: 'une meilleure régularité du sommeil' },
+      ]),
+    ).toBe(
+      "Ta performance sommeil est suffisante, mais peut encore s'améliorer : une meilleure régularité du sommeil pourrait t'aider à atteindre un sommeil optimal.",
+    );
+    expect(
+      recoveryInsight(
+        [
+          { name: 'ta VFC', dev: deviation(124, 100, 5) },
+          { name: 'ta FCR', dev: deviation(49, 49, 1) },
+          { name: 'ta fréquence respiratoire', dev: 'usual' },
+          { name: 'ta performance sommeil', dev: null },
+        ],
+        'green',
+      ),
+    ).toBe(
+      'Ta VFC est élevée tandis que ta FCR et ta fréquence respiratoire sont dans leurs plages habituelles, il en résulte une récupération plus élevée.',
+    );
+    expect(
+      recoveryInsight(
+        [
+          { name: 'ta VFC', dev: 'usual' },
+          { name: 'ta fréquence respiratoire', dev: 'low' },
+          { name: 'ta performance sommeil', dev: 'low' },
+        ],
+        'yellow',
+      ),
+    ).toBe(
+      'Ta fréquence respiratoire et ta performance sommeil sont basses tandis que ta VFC est dans sa plage habituelle, il en résulte une récupération moyenne.',
+    );
+  });
+});
+
+describe('sleep details', () => {
+  test('need by source', () => {
+    const profile = { sleepNeedHours: 7.5 } as Parameters<typeof sleepNeedParts>[0];
+    expect(sleepNeedParts(profile, { strain: 14, sleepNeed: 480, sleepMinutes: 380 })).toEqual({ base: 450, strain: 20, debt: 30 });
+    expect(sleepNeedParts(profile, undefined)).toEqual({ base: 450, strain: 0, debt: 0 });
+  });
+
+  test('usual range, asleep / awake spans, evening clock', () => {
+    expect(typicalRange([1, 2])).toBe(null);
+    expect(typicalRange([10, 20, 30, 40, 50])).toEqual([20, 40]);
+    const spans = wakeSpans([
+      { stage: 'light', start: 0, end: 60 },
+      { stage: 'deep', start: 60, end: 120 },
+      { stage: 'wake', start: 120, end: 150 },
+      { stage: 'rem', start: 150, end: 200 },
+    ]);
+    expect(spans).toEqual([
+      { awake: false, start: 0, end: 120 },
+      { awake: true, start: 120, end: 150 },
+      { awake: false, start: 150, end: 200 },
+    ]);
+    const at = (h: number, m = 0) => new Date(2026, 11, 9, h, m).getTime() / 1000;
+    expect(eveningMinutes(at(23))).toBe(300);
+    expect(eveningMinutes(at(7))).toBe(780);
+  });
+});
+
+describe('trend view', () => {
+  test('pages, points, averages, breakdown', () => {
+    expect(periodRange('2026-12-09', 'W', 0)).toEqual({ from: '2026-12-03', to: '2026-12-09' });
+    expect(periodRange('2026-12-09', 'M', 1)).toEqual({ from: '2026-10-11', to: '2026-11-09' });
+    const r = periodRange('2026-12-09', '6M', 0);
+    expect(r.from).toBe('2026-06-11');
+
+    const values = new Map([
+      ['2026-12-03', 40],
+      ['2026-12-04', 80],
+      ['2026-12-09', 90],
+    ]);
+    const week = periodRange('2026-12-09', 'W', 0);
+    const pts = trendPoints(values, week, 'W');
+    expect(pts).toHaveLength(7);
+    expect(pts[0].value).toBe(40);
+    expect(pts[2].value).toBe(null);
+    expect(periodAverage(values, week)).toBe(70);
+    expect(breakdownCounts(values, week, (v) => (v >= 67 ? 'green' : 'yellow'))).toEqual({ yellow: 1, green: 2 });
+
+    const weeks = trendPoints(values, r, '6M');
+    expect(weeks).toHaveLength(26);
+    expect(weeks[25]).toEqual({ from: '2026-12-03', to: '2026-12-09', value: 70 });
+    expect(rangeLabel({ from: '2026-08-31', to: '2026-09-29' })).toBe('31 août – 29 sept. 2026');
   });
 });

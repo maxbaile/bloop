@@ -1,18 +1,27 @@
-import { LinearGradient } from "expo-linear-gradient";
-import { router, Stack, useLocalSearchParams } from "expo-router";
-import type { SFSymbol } from "expo-symbols";
-import { Alert, Pressable, Text, useWindowDimensions, View } from "react-native";
+import { Stack, useLocalSearchParams } from "expo-router";
+import { Text, useWindowDimensions, View } from "react-native";
 
 import { WeekBars } from "@/components/charts";
 import { HrDayChart } from "@/components/hr-day-chart";
-import { caps, DetailHeader, DOWN, InfoButton, Insight, Panel, PanelTitle, Trend, UP } from "@/components/panel";
-import { StrainRing } from "@/components/strain-ring";
-import { Icon, Screen } from "@/components/ui";
+import {
+  caps,
+  DayHeader,
+  daySentence,
+  Insight,
+  MetricPanel,
+  type MetricRow,
+  Panel,
+  PanelTitle,
+  Trend,
+  VsUsual,
+} from "@/components/panel";
+import { ScoreRing } from "@/components/score-ring";
+import { Screen } from "@/components/ui";
 import { useDay } from "@/hooks/use-day";
-import { useStrainUsual } from "@/hooks/use-strain-usual";
+import { useUsual } from "@/hooks/use-usual";
 import { strainTarget } from "@/lib/analytics/recovery";
 import { strainInsight, zoneGroups } from "@/lib/analytics/strain-view";
-import { addDays, clock, dayBounds, dayTitle, hhmm, todayKey, weekdayLetter } from "@/lib/dates";
+import { clock, dayBounds, hhmm, todayKey, weekdayLetter } from "@/lib/dates";
 import { C, S } from "@/theme";
 
 const ZONES = [
@@ -29,7 +38,7 @@ export default function StrainScreen() {
   const day = params.day ?? today;
   const isToday = day === today;
   const { data } = useDay(day, true);
-  const usual = useStrainUsual(day);
+  const usual = useUsual(day);
   const { width } = useWindowDimensions();
   const contentW = width - S.lg * 2;
   const m = data?.metrics ?? null;
@@ -37,88 +46,34 @@ export default function StrainScreen() {
   const target = strainTarget(m?.recovery ?? null);
   const [from, to] = dayBounds(day);
   const z = zoneGroups(m?.zones ?? []);
-  const go = (n: number) => router.setParams({ day: addDays(day, n) });
-
-  const rows: { icon: SFSymbol; label: string; value: string | null; now: number | null; usual: number | null }[] = [
-    { icon: "heart", label: "Zones de fréquence cardiaque 1 à 3", value: m ? hhmm(z.low / 60) : null, now: m ? z.low : null, usual: usual?.zLow ?? null },
-    { icon: "heart", label: "Zones de fréquence cardiaque 4-5", value: m ? hhmm(z.high / 60) : null, now: m ? z.high : null, usual: usual?.zHigh ?? null },
+  const rows: MetricRow[] = [
+    { icon: "heart", label: "Zones de fréquence cardiaque 1 à 3", value: m ? hhmm(z.low / 60) : null, after: <Trend now={m ? z.low : null} usual={usual?.zLow} /> },
+    { icon: "heart", label: "Zones de fréquence cardiaque 4-5", value: m ? hhmm(z.high / 60) : null, after: <Trend now={m ? z.high : null} usual={usual?.zHigh} /> },
     {
       icon: "flame",
       label: "Calories",
       value: m?.calories != null ? m.calories.toLocaleString("fr-FR") : null,
-      now: m?.calories ?? null,
-      usual: usual?.calories ?? null,
+      after: <Trend now={m?.calories ?? null} usual={usual?.calories} />,
+      trend: "calories",
     },
-    { icon: "bolt.heart", label: "FC max", value: m?.maxHr != null ? `${m.maxHr} bpm` : null, now: m?.maxHr ?? null, usual: usual?.maxHr ?? null },
+    { icon: "bolt.heart", label: "FC max", value: m?.maxHr != null ? `${m.maxHr} bpm` : null, after: <Trend now={m?.maxHr ?? null} usual={usual?.maxHr} /> },
   ];
 
   return (
     <Screen glow="#28313A">
       <Stack.Screen options={{ headerShown: false }} />
+      <DayHeader day={day} info={["Le Strain", STRAIN_INFO]} />
 
-      <DetailHeader
-        title={
-          <View style={{ flexDirection: "row", alignItems: "center", gap: S.lg }}>
-            <Pressable onPress={() => go(-1)} hitSlop={14} accessibilityLabel="Jour précédent">
-              <Icon name="chevron.left" size={12} color={C.text2} />
-            </Pressable>
-            <Text style={[caps(12), { color: C.text, minWidth: 96, textAlign: "center" }]}>{dayTitle(day)}</Text>
-            <Pressable onPress={() => go(1)} hitSlop={14} disabled={isToday} accessibilityLabel="Jour suivant">
-              <Icon name="chevron.right" size={12} color={isToday ? C.text3 : C.text2} />
-            </Pressable>
-          </View>
-        }
-        right={<InfoButton onPress={() => Alert.alert("Le Strain", STRAIN_INFO)} />}
+      <ScoreRing
+        progress={strain !== null ? strain / 21 : null}
+        value={strain !== null ? strain.toFixed(1).replace(".", ",") : "—"}
+        label="Strain du jour"
+        color={C.strain}
+        band={target ? [target[0] / 21, target[1] / 21] : null}
+        width={contentW}
       />
 
-      <StrainRing value={strain} target={target} width={contentW} label="Strain du jour" />
-
-      <View>
-        <Notch />
-        <LinearGradient colors={["#2A2F33", "#1B1F22"]} style={{ borderRadius: 10, paddingHorizontal: S.lg, paddingTop: S.xs, paddingBottom: S.md }}>
-          {rows.map((r, i) => (
-            <View
-              key={r.label}
-              style={{
-                flexDirection: "row",
-                alignItems: "center",
-                gap: S.md,
-                minHeight: 58,
-                borderBottomWidth: i < rows.length - 1 ? 1 : 0,
-                borderBottomColor: "rgba(255,255,255,0.06)",
-              }}
-            >
-              <Icon name={r.icon} size={17} color={C.text2} />
-              <Text style={[caps(11), { flex: 1, color: C.text, lineHeight: 15 }]}>{r.label}</Text>
-              <Text style={{ color: r.value ? C.text : C.text3, fontSize: 17, fontWeight: "600", fontVariant: ["tabular-nums"] }}>
-                {r.value ?? "—"}
-              </Text>
-              <Trend now={r.now} usual={r.usual} />
-            </View>
-          ))}
-          <View
-            style={{
-              flexDirection: "row",
-              alignItems: "center",
-              gap: 6,
-              marginTop: S.sm,
-              backgroundColor: "rgba(0,0,0,0.35)",
-              borderRadius: 6,
-              paddingHorizontal: S.md,
-              paddingVertical: 7,
-            }}
-          >
-            <Text style={{ fontSize: 8 }}>
-              <Text style={{ color: UP }}>▲</Text>
-              <Text style={{ color: DOWN }}>▼</Text>
-            </Text>
-            <Text style={{ color: C.text3, fontSize: 12 }}>
-              <Text style={{ color: C.text, fontWeight: "600" }}>{isToday ? "Aujourd'hui" : dayTitle(day).charAt(0) + dayTitle(day).slice(1).toLowerCase()}</Text>
-              {" par rapport aux 30 derniers jours"}
-            </Text>
-          </View>
-        </LinearGradient>
-      </View>
+      <MetricPanel rows={rows} day={day} footer={<VsUsual day={daySentence(day)} />} />
 
       {strain !== null && <Insight>{strainInsight(strain, target, !isToday)}</Insight>}
 
@@ -183,7 +138,9 @@ export default function StrainScreen() {
         </Panel>
 
         <Panel>
-          <PanelTitle icon="calendar">7 derniers jours</PanelTitle>
+          <PanelTitle icon="calendar" trend="strain" day={day}>
+            7 derniers jours
+          </PanelTitle>
           {data && (
             <WeekBars
               width={contentW - S.lg * 2}
@@ -198,26 +155,6 @@ export default function StrainScreen() {
         </Panel>
       </View>
     </Screen>
-  );
-}
-
-/** The little upward point joining the panel to the ring. */
-function Notch() {
-  return (
-    <View style={{ alignItems: "center", height: 8 }}>
-      <View
-        style={{
-          width: 0,
-          height: 0,
-          borderLeftWidth: 9,
-          borderRightWidth: 9,
-          borderBottomWidth: 8,
-          borderLeftColor: "transparent",
-          borderRightColor: "transparent",
-          borderBottomColor: "#2A2F33",
-        }}
-      />
-    </View>
   );
 }
 

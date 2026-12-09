@@ -1,107 +1,146 @@
-import { useLocalSearchParams } from 'expo-router';
-import { useWindowDimensions, View } from 'react-native';
+import { Stack, useLocalSearchParams } from "expo-router";
+import { Text, useWindowDimensions, View } from "react-native";
 
-import { WeekBars } from '@/components/charts';
-import { Ring } from '@/components/ring';
-import { Body, Label, Num } from '@/components/text';
-import { Card, Screen, Section, StatRow } from '@/components/ui';
-import { useDay } from '@/hooks/use-day';
-import { recoveryBand } from '@/lib/analytics/recovery';
-import { dayTitle, hm, todayKey, weekdayLetter } from '@/lib/dates';
-import { C, recoveryColor, S } from '@/theme';
-
-const COPY = {
-  green: { title: 'Prêt à performer', body: "Ton corps a bien récupéré. Bonne journée pour pousser l'intensité." },
-  yellow: { title: 'Récupération correcte', body: 'Tu peux t’entraîner, mais écoute tes sensations et garde une marge.' },
-  red: { title: 'Corps sous tension', body: 'Ta récupération est basse. Privilégie une journée légère et un bon sommeil ce soir.' },
-} as const;
+import { WeekBars } from "@/components/charts";
+import { DayHeader, daySentence, Insight, MetricPanel, type MetricRow, Panel, PanelTitle, Trend, VsUsual } from "@/components/panel";
+import { ScoreRing } from "@/components/score-ring";
+import { Screen } from "@/components/ui";
+import { useDay } from "@/hooks/use-day";
+import { useUsual } from "@/hooks/use-usual";
+import { recoveryBand } from "@/lib/analytics/recovery";
+import { deviation, recoveryInsight } from "@/lib/analytics/recovery-view";
+import { hm, todayKey, weekdayLetter } from "@/lib/dates";
+import { C, recoveryColor, S } from "@/theme";
 
 export default function RecoveryScreen() {
-  const { day = todayKey() } = useLocalSearchParams<{ day?: string }>();
+  const params = useLocalSearchParams<{ day?: string }>();
+  const day = params.day ?? todayKey();
   const { data } = useDay(day);
+  const usual = useUsual(day);
   const { width } = useWindowDimensions();
+  const contentW = width - S.lg * 2;
   const m = data?.metrics ?? null;
   const rec = m?.recovery ?? null;
-  const color = recoveryColor(rec);
-  const copy = rec !== null ? COPY[recoveryBand(rec)] : null;
+  const resp = m?.respRate ?? null;
 
-  const usual = (v: number | null | undefined, avg: number | undefined, fmt: (x: number) => string) =>
-    v != null && avg ? { value: fmt(avg), delta: (v - avg) / avg } : null;
+  // Within these of the 30-day mean counts as usual (grey dot).
+  const tol = {
+    hrv: (usual?.hrv ?? 0) * 0.05,
+    restingHr: 1,
+    respRate: 0.3,
+    sleepPerformance: 3,
+  };
+  const contribs = [
+    {
+      icon: "waveform.path.ecg",
+      label: "Variabilité de la fréquence cardiaque",
+      name: "ta VFC",
+      now: m?.hrv ?? null,
+      usual: usual?.hrv,
+      tol: tol.hrv,
+      good: "up",
+      value: m?.hrv != null ? String(m.hrv) : null,
+      trend: "hrv",
+    },
+    {
+      icon: "heart",
+      label: "Fréquence cardiaque au repos",
+      name: "ta FCR",
+      now: m?.restingHr ?? null,
+      usual: usual?.restingHr,
+      tol: tol.restingHr,
+      good: "down",
+      value: m?.restingHr != null ? String(m.restingHr) : null,
+      trend: "restingHr",
+    },
+    {
+      icon: "lungs",
+      label: "Fréquence respiratoire",
+      name: "ta fréquence respiratoire",
+      now: resp,
+      usual: usual?.respRate,
+      tol: tol.respRate,
+      good: null,
+      value: resp !== null ? resp.toFixed(1).replace(".", ",") : null,
+      trend: "respRate",
+    },
+    {
+      icon: "moon.zzz",
+      label: "Performance sommeil",
+      name: "ta performance sommeil",
+      now: m?.sleepPerformance ?? null,
+      usual: usual?.sleepPerformance,
+      tol: tol.sleepPerformance,
+      good: "up",
+      value: m?.sleepPerformance != null ? `${m.sleepPerformance} %` : null,
+      trend: "sleepPerformance",
+    },
+  ] as const;
+  const rows: MetricRow[] = contribs.map((c) => ({
+    icon: c.icon,
+    label: c.label,
+    value: c.value,
+    trend: c.trend,
+    after: <Trend now={c.now} usual={c.usual} good={c.good} tol={c.tol} />,
+  }));
+
+  const insight =
+    rec !== null
+      ? recoveryInsight(
+          contribs.map((c) => ({ name: c.name, dev: deviation(c.now, c.usual, c.tol) })),
+          recoveryBand(rec),
+        )
+      : m?.baselineStatus === "calibrating"
+        ? `Calibrage : ${Math.min(m.nightsOfData, 4)}/4 nuits. La Recovery compare chaque nuit à ta propre base.`
+        : "Porte ton bracelet cette nuit : la Recovery est calculée au réveil.";
 
   return (
-    <Screen header glow={rec !== null ? `${color}30` : C.bgTop}>
-      <Label style={{ textAlign: 'center' }}>{dayTitle(day)}</Label>
-      <View style={{ alignItems: 'center', paddingVertical: S.md }}>
-        <Ring progress={(rec ?? 0) / 100} color={color} size={Math.min(240, width * 0.6)} stroke={16}>
-          <Num size={64} color={rec !== null ? C.text : C.text3}>
-            {rec !== null ? `${rec}%` : '—'}
-          </Num>
-          <Label color={color}>Recovery</Label>
-        </Ring>
-      </View>
+    <Screen glow="#28313A">
+      <Stack.Screen options={{ headerShown: false }} />
+      <DayHeader day={day} info={["La Recovery", RECOVERY_INFO]} />
 
-      <Card style={{ gap: S.xs }}>
-        <Label color={C.text}>{copy?.title ?? 'Pas encore de score'}</Label>
-        <Body size={14} color={C.text2}>
-          {copy?.body ??
-            (m?.baselineStatus === 'calibrating'
-              ? `Calibrage : ${Math.min(m.nightsOfData, 4)}/4 nuits. La Recovery compare chaque nuit à ta propre base.`
-              : 'Porte ton bracelet cette nuit : la Recovery est calculée au réveil.')}
-        </Body>
-      </Card>
+      <ScoreRing
+        progress={rec !== null ? rec / 100 : null}
+        value={rec !== null ? String(rec) : "—"}
+        unit="%"
+        label="Recovery"
+        color={recoveryColor(rec)}
+        width={contentW}
+      />
 
-      <Section title="Contributeurs">
-        <Card style={{ paddingVertical: S.xs }}>
-          <StatRow
-            icon="waveform.path.ecg"
-            label="VFC (HRV)"
-            value={m?.hrv != null ? String(m.hrv) : null}
-            unit="ms"
-            usual={usual(m?.hrv, data?.avg30.hrv, (x) => `${Math.round(x)} ms`)}
-          />
-          <StatRow
-            icon="heart.fill"
-            label="FC au repos"
-            value={m?.restingHr != null ? String(m.restingHr) : null}
-            unit="bpm"
-            higherIsBetter={false}
-            usual={usual(m?.restingHr, data?.avg30.restingHr, (x) => `${Math.round(x)} bpm`)}
-          />
-          <StatRow
-            icon="moon.fill"
-            label="Performance sommeil"
-            value={m?.sleepPerformance != null ? String(m.sleepPerformance) : null}
-            unit="%"
-            last
-          />
-        </Card>
-        <Body size={12} color={C.text3} style={{ paddingHorizontal: 2 }}>
-          La VFC pèse le plus (60 %), puis la FC au repos (20 %) et le sommeil (15 %), chacune comparée à ta moyenne
-          personnelle. Estimation, pas un avis médical.
-        </Body>
-      </Section>
+      <MetricPanel rows={rows} day={day} footer={<VsUsual day={daySentence(day)} />} />
 
-      <Section title="7 derniers jours">
-        <Card>
+      <Insight>{insight}</Insight>
+
+      <View style={{ gap: S.md, marginTop: S.sm }}>
+        <Panel>
+          <PanelTitle icon="calendar" trend="recovery" day={day}>
+            7 derniers jours
+          </PanelTitle>
           {data && (
             <WeekBars
-              width={width - S.lg * 4}
+              width={contentW - S.lg * 2}
               values={data.week.map((d) => d?.recovery ?? null)}
               labels={data.weekKeys.map(weekdayLetter)}
               colors={data.week.map((d) => recoveryColor(d?.recovery ?? null))}
               max={100}
-              format={(v) => `${Math.round(v)}%`}
+              format={(v) => `${Math.round(v)} %`}
               highlight={6}
             />
           )}
-        </Card>
-      </Section>
+        </Panel>
 
-      {m?.sleepMinutes != null && (
-        <Body size={13} color={C.text3} style={{ textAlign: 'center' }}>
-          Basé sur {hm(m.sleepMinutes)} de sommeil
-        </Body>
-      )}
+        <Panel>
+          <PanelTitle icon="info.circle">{"Comment c'est calculé"}</PanelTitle>
+          <Text style={{ color: C.text2, fontSize: 13, lineHeight: 18 }}>{RECOVERY_INFO}</Text>
+          {m?.sleepMinutes != null && (
+            <Text style={{ color: C.text3, fontSize: 12 }}>{`Basé sur ${hm(m.sleepMinutes)} de sommeil.`}</Text>
+          )}
+        </Panel>
+      </View>
     </Screen>
   );
 }
+
+const RECOVERY_INFO =
+  "La VFC pèse le plus (60 %), puis la FC au repos (20 %) et le sommeil (15 %), chacune comparée à ta moyenne personnelle. La fréquence respiratoire est donnée pour information : un écart inhabituel peut annoncer une maladie. Estimation, pas un avis médical.";

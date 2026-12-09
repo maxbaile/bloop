@@ -42,13 +42,22 @@ export type DayResult = {
 
 const LOOKBACK = 12 * 3600;
 
+/** The night's sleep need in minutes, by source: baseline, the previous day's strain, sleep debt. */
+export function sleepNeedParts(
+  profile: Profile,
+  prev: Pick<DayHistory, 'strain' | 'sleepNeed' | 'sleepMinutes'> | undefined,
+): { base: number; strain: number; debt: number } {
+  const strain = prev?.strain != null && prev.strain > 10 ? Math.min(45, (prev.strain - 10) * 5) : 0;
+  const debt =
+    prev?.sleepNeed != null && prev.sleepMinutes != null
+      ? Math.min(60, Math.max(0, 0.3 * (prev.sleepNeed - prev.sleepMinutes)))
+      : 0;
+  return { base: profile.sleepNeedHours * 60, strain, debt };
+}
+
 export function sleepNeedMinutes(profile: Profile, prev: DayHistory | undefined): number {
-  let need = profile.sleepNeedHours * 60;
-  if (prev?.strain != null && prev.strain > 10) need += Math.min(45, (prev.strain - 10) * 5);
-  if (prev?.sleepNeed != null && prev.sleepMinutes != null) {
-    need += Math.min(60, Math.max(0, 0.3 * (prev.sleepNeed - prev.sleepMinutes)));
-  }
-  return Math.round(need);
+  const p = sleepNeedParts(profile, prev);
+  return Math.round(p.base + p.strain + p.debt);
 }
 
 export function analyzeDay(input: DayInput): DayResult {

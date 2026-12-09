@@ -5,7 +5,7 @@ import { Alert, Pressable, Text, useWindowDimensions, View } from "react-native"
 import { STRESS_COLOR, STRESS_LABEL } from "@/components/stress";
 import { StressDayChart } from "@/components/stress-chart";
 import { StressoMeter } from "@/components/stressometer";
-import { caps, CHIP, DetailHeader, Insight, Panel, PanelTitle } from "@/components/panel";
+import { caps, CHIP, DetailHeader, Insight, openTrend, Panel, PanelTitle } from "@/components/panel";
 import { Icon, Screen } from "@/components/ui";
 import { useLiveStress } from "@/hooks/use-live-stress";
 import { useStressView } from "@/hooks/use-stress-view";
@@ -71,7 +71,15 @@ export default function Stress() {
       <Stack.Screen options={{ headerShown: false }} />
 
       <View style={{ gap: S.md }}>
-        <DetailHeader title="Moniteur de stress" close />
+        <DetailHeader
+          title="Moniteur de stress"
+          close
+          right={
+            <Pressable onPress={() => openTrend("stress", day)} hitSlop={12} accessibilityLabel="Tendances du stress">
+              <Icon name="chart.bar.xaxis" size={17} color={C.text} />
+            </Pressable>
+          }
+        />
         <View style={{ flexDirection: "row", justifyContent: "center", alignItems: "center", gap: S.lg }}>
           <Pressable onPress={() => go(-1)} hitSlop={14} accessibilityLabel="Jour précédent">
             <Icon name="chevron.left" size={13} color={C.text} />
