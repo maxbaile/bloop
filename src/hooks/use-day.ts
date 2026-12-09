@@ -46,7 +46,7 @@ export function useDay(day: string, withHr = false): { data: DayData | null; loa
       ]);
       const [from, to] = dayBounds(day);
       const main = sleeps.find((s) => !s.isNap) ?? null;
-      const hr = withHr ? await hrRange(db, main ? Math.min(main.start, from) : from, to) : [];
+      const hr = withHr ? await hrRange(db, main ? Math.min(main.start - 1800, from) : from, to) : [];
       const byDay = new Map(days.map((d) => [d.day, d]));
       const avg30: DayData['avg30'] = {};
       for (const k of AVG_KEYS) {
