@@ -23,6 +23,8 @@ export type AppState = {
   worn: boolean | null;
   /** Smoothed live HR (10 s median). */
   hr: number | null;
+  /** When `hr` was last measured (ms). */
+  hrAt: number | null;
   /** Rolling RMSSD over the last ~60 live beats. */
   liveHrv: number | null;
   lastSync: number | null;
@@ -58,6 +60,7 @@ let state: AppState = {
   battery: null,
   charging: false,
   worn: null,
+  hrAt: null,
   hr: null,
   liveHrv: null,
   lastSync: null,

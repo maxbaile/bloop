@@ -85,13 +85,14 @@ export function analyzeDay(input: DayInput): DayResult {
   // one running across midnight is seen whole (and left to the next day, which owns its end).
   const detectTo = Math.min(dayEnd + SLEEP_CONFIRM, now);
   const lastData = input.hr.length ? Math.min(detectTo, input.hr[input.hr.length - 1].ts) : until;
-  const sessions = detectSleep(
+  const detected = detectSleep(
     winFrom,
     detectTo,
     window(input.hr, winFrom, detectTo),
     window(rr, winFrom, detectTo),
     window(input.gravity, winFrom, detectTo),
-  ).filter((s) => s.end >= dayStart && s.end <= until && s.end <= lastData - 900);
+  );
+  const sessions = detected.filter((s) => s.end >= dayStart && s.end <= until && s.end <= lastData - 900);
 
   // A nap must look like sleep: its sleeping HR close to the person's resting HR. Lying on the
   // sofa or sitting still in the evening was taken for a nap (22 min at 90 bpm vs. 53 at night).
@@ -144,7 +145,8 @@ export function analyzeDay(input: DayInput): DayResult {
     dayGravity,
     dayStart,
     until,
-    plausible.map((s) => [s.start, s.end]),
+    // Every sleep is excluded, also one this day doesn't own (running across midnight, still going).
+    [...plausible, ...detected.filter((s) => !sessions.includes(s))].map((s) => [s.start, s.end]),
     rhrForLoad + 0.5 * (maxHr - rhrForLoad),
   );
   const pastAwake = history.map((h) => h.awakeRestHr).filter((v): v is number => v != null).slice(-14);
