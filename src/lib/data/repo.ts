@@ -5,7 +5,7 @@
 import type { Profile } from '@/lib/analytics/types';
 import { DEFAULT_ALARM, type AlarmSettings } from '@/lib/alarm';
 import { exportToHealth, noteDaysRecomputed } from '@/lib/health';
-import { afterRecompute, refreshScheduled } from '@/lib/notifications';
+import { afterRecompute, refreshScheduled, requestPermission } from '@/lib/notifications';
 import { DEFAULT_NOTIF, type NotifSettings } from '@/lib/notifications/messages';
 import { addDays, dayKeyOfTs, todayKey } from '@/lib/dates';
 import { kvGet, kvSet, oldestHrTs, openDb, type DB } from '@/lib/db/database';
@@ -127,6 +127,8 @@ export async function setMode(mode: Mode) {
   setState({ mode });
   await saveSetting('mode', mode);
   if (mode === 'demo') await ensureDemoSeeded();
+  // Boot only asks in strap mode, so entering it from onboarding or demo must ask too.
+  if (mode === 'strap') void requestPermission().catch(() => false);
   bumpData();
   await refreshScheduled().catch(() => undefined);
 }

@@ -2,7 +2,7 @@
  * Turn stored raw streams into daily results. Days are processed oldest → newest so each day's
  * baselines include every earlier day.
  */
-import { analyzeDay, type DayHistory } from '@/lib/analytics/engine';
+import { analyzeDay, SLEEP_CONFIRM, type DayHistory } from '@/lib/analytics/engine';
 import { effectiveMaxHr } from '@/lib/analytics/strain';
 import type { DayMetrics, Profile } from '@/lib/analytics/types';
 import { addDays, dayBounds, daysBetween } from '@/lib/dates';
@@ -40,7 +40,7 @@ export async function recomputeDays(
     const day = keys[i];
     const [dayStart, dayEnd] = dayBounds(day);
     const prior = await loadDays(db, addDays(day, -HISTORY_DAYS), addDays(day, -1));
-    const streams = await loadStreams(db, dayStart - LOOKBACK, Math.min(dayEnd, now));
+    const streams = await loadStreams(db, dayStart - LOOKBACK, Math.min(dayEnd + SLEEP_CONFIRM, now));
     onProgress?.(i, keys.length);
     if (streams.hr.length === 0) continue;
 

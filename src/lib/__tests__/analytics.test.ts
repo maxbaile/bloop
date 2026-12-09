@@ -5,7 +5,7 @@ import { analyzeDay, type DayHistory } from '../analytics/engine';
 import { beatsOf, cleanRR, hrvRmssd, rmssd } from '../analytics/hrv';
 import { recoveryBand, recoveryScore } from '../analytics/recovery';
 import { strainFromTrimp } from '../analytics/strain';
-import { DEFAULT_PROFILE, type DayMetrics } from '../analytics/types';
+import { DEFAULT_PROFILE, type DayMetrics, type GravitySample, type HRSample, type RRSample } from '../analytics/types';
 import { dayKey } from '../dates';
 import { planDays, simulate } from '../demo/simulate';
 
@@ -90,5 +90,39 @@ describe('engine on simulated strap data', () => {
     const wo = done.filter((r) => r.truth.workout).map((r) => r.metrics.strain!);
     const rest = done.filter((r) => !r.truth.workout).map((r) => r.metrics.strain!);
     if (wo.length && rest.length) expect(Math.min(...wo)).toBeGreaterThan(Math.max(...rest));
+  });
+});
+
+describe('day boundary', () => {
+  // A sleep from 19:50 to 23:50, then awake: confirmed by data after midnight.
+  const dayStart = 1_700_000_000 - (1_700_000_000 % 86400);
+  const dayEnd = dayStart + 86400;
+  const sleepFrom = dayEnd - 4 * 3600 - 600;
+  const sleepTo = dayEnd - 600;
+  const hr: HRSample[] = [];
+  const gravity: GravitySample[] = [];
+  const rr: RRSample[] = [];
+  for (let t = dayStart + 12 * 3600; t < dayEnd + 3600; t++) {
+    const asleep = t >= sleepFrom && t < sleepTo;
+    hr.push({ ts: t, bpm: asleep ? 52 + (t % 7 === 0 ? 1 : 0) : 78 + (t % 5) });
+    gravity.push(asleep ? { ts: t, x: 0, y: 0, z: 1 } : { ts: t, x: (t % 2) * 0.4, y: 0.1, z: 0.9 });
+    if (asleep) rr.push({ ts: t, ms: 1150 + (t % 3) * 10 });
+  }
+  test('a sleep ending in the last 15 minutes of the day is kept', () => {
+    const res = analyzeDay({
+      day: dayKey(new Date(dayStart * 1000)),
+      dayStart,
+      dayEnd,
+      now: dayEnd + 7200,
+      hr,
+      rr,
+      gravity,
+      profile: DEFAULT_PROFILE,
+      maxHr: 187,
+      history: [],
+    });
+    const main = res.sleeps.find((s) => !s.isNap);
+    expect(main).toBeDefined();
+    expect(Math.abs(main!.end - sleepTo)).toBeLessThan(1800);
   });
 });
