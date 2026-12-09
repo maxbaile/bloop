@@ -43,7 +43,9 @@ for (const [t, g2] of all2) { const g1 = all1.get(t); if (g1) both.push([g1, g2]
 console.log(`gravity2 rows ${n2}, range ${new Date(bounds.a * 1000).toISOString()} .. ${new Date(bounds.b * 1000).toISOString()}`);
 console.log(`coverage: ${both.length} s with both gravity and gravity2 (${((both.length / all2.size) * 100).toFixed(1)} % of gravity2)`);
 if (both.length > 2) {
-  const maxDiff = Math.max(...both.map(([a, b]) => Math.max(Math.abs(a[0] - b[0]), Math.abs(a[1] - b[1]), Math.abs(a[2] - b[2]))));
+  // Incremental: spreading ~1 M samples into Math.max overflows the argument limit.
+  let maxDiff = 0;
+  for (const [a, b] of both) maxDiff = Math.max(maxDiff, Math.abs(a[0] - b[0]), Math.abs(a[1] - b[1]), Math.abs(a[2] - b[2]));
   console.log(`identical copy of gravity: ${maxDiff < 1e-4 ? 'YES' : 'no'} (max abs diff ${maxDiff.toExponential(2)})`);
   console.log('correlation per axis (x y z): ' + [0, 1, 2].map((k) => f(corr(both.map((p) => p[0][k]), both.map((p) => p[1][k])))).join('  '));
 }

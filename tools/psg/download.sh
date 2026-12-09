@@ -7,6 +7,6 @@ BASE="https://physionet.org/files/sleep-accel/1.0.0"
 for d in heart_rate labels motion; do
   mkdir -p "$DEST/$d"
   curl -fsS "$BASE/$d/" | grep -o 'href="[0-9][0-9]*_[^"]*\.txt"' | sed 's/^href="//; s/"$//' |
-    xargs -P 6 -I{} sh -c '[ -s "$1/$2/$3" ] || curl -fsS -o "$1/$2/$3" "$4/$2/$3"' _ "$DEST" "$d" {} "$BASE"
+    xargs -P 6 -I{} sh -c '[ -s "$1/$2/$3" ] || { curl -fsS -o "$1/$2/$3.part" "$4/$2/$3" && mv "$1/$2/$3.part" "$1/$2/$3"; }' _ "$DEST" "$d" {} "$BASE"
 done
 echo "done: $DEST"
