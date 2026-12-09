@@ -60,6 +60,16 @@ export function sleepNeedMinutes(profile: Profile, prev: DayHistory | undefined)
   return Math.round(p.base + p.strain + p.debt);
 }
 
+/** bpm a nap's sleeping HR may sit above the resting reference. */
+const NAP_HR_MARGIN = 12;
+
+/** Drops naps whose sleeping HR sits too far above the resting reference to be sleep. */
+export function plausibleSleeps(sessions: SleepSession[], restRef: number | null): SleepSession[] {
+  return sessions.filter(
+    (s) => !s.isNap || restRef == null || s.restingHr == null || s.restingHr <= restRef + NAP_HR_MARGIN,
+  );
+}
+
 export function analyzeDay(input: DayInput): DayResult {
   const { day, dayStart, dayEnd, now, profile, maxHr, history } = input;
   const until = Math.min(dayEnd, now);
@@ -78,9 +88,16 @@ export function analyzeDay(input: DayInput): DayResult {
     window(input.gravity, winFrom, until),
   ).filter((s) => s.end >= dayStart && s.end <= lastData - 900);
 
-  const nights = sessions.filter((s) => !s.isNap);
+  // A nap must look like sleep: its sleeping HR close to the person's resting HR. Lying on the
+  // sofa or sitting still in the evening was taken for a nap (22 min at 90 bpm vs. 53 at night).
+  const restRef =
+    sessions.filter((s) => !s.isNap && s.restingHr != null).map((s) => s.restingHr!)[0] ??
+    rollingBaseline(history.map((h) => h.restingHr), 'rhr')?.mean ??
+    percentile(window(input.hr, dayStart, until).map((s) => s.bpm), 5);
+  const plausible = plausibleSleeps(sessions, restRef);
+  const nights = plausible.filter((s) => !s.isNap);
   const main = nights.reduce<SleepSession | null>((b, s) => (!b || s.asleep > b.asleep ? s : b), null);
-  const sleeps = sessions.map((s) => (s === main ? s : { ...s, isNap: true }));
+  const sleeps = plausible.map((s) => (s === main ? s : { ...s, isNap: true }));
   const napMinutes = sleeps.filter((s) => s.isNap).reduce((m, s) => m + s.asleep, 0);
 
   const prev = history[history.length - 1];
@@ -150,6 +167,6 @@ export function analyzeDay(input: DayInput): DayResult {
   return {
     metrics,
     sleeps,
-    workouts: detectWorkouts(dayHr, rhrForLoad, maxHr, profile),
+    workouts: detectWorkouts(dayHr, rhrForLoad, maxHr, profile, window(input.gravity, dayStart, until)),
   };
 }

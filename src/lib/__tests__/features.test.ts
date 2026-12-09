@@ -4,7 +4,7 @@ import { describe, expect, test } from 'bun:test';
 import { DEFAULT_ALARM, goodMomentToWake, nextWake } from '@/lib/alarm';
 import { journalImpacts, type JournalAnswer } from '@/lib/analytics/journal';
 import { ACTIVITY, NO_DATA, stressDay, stressLevel, stressValue } from '@/lib/analytics/stress';
-import type { HRSample } from '@/lib/analytics/types';
+import { DEFAULT_PROFILE, type HRSample, type SleepSession } from '@/lib/analytics/types';
 import { activityMessage, bedtimeFor, bedtimeMessage, morningMessage } from '@/lib/notifications/messages';
 import { setAlarmPayload } from '@/lib/protocol/commands';
 import { anchorLive, anchorRR } from '@/lib/analytics/hrv';
@@ -12,7 +12,8 @@ import { detectSleep } from '@/lib/analytics/sleep';
 import { breakdown, change, curve, summary } from '@/lib/analytics/stress-view';
 import { strainBand, strainInsight } from '@/lib/analytics/strain-view';
 import { consistency, eveningMinutes, highStressShare, levelOf, sleepInsight, THRESHOLDS, typicalRange, wakeSpans } from '@/lib/analytics/sleep-view';
-import { sleepNeedParts } from '@/lib/analytics/engine';
+import { plausibleSleeps, sleepNeedParts } from '@/lib/analytics/engine';
+import { detectWorkouts } from '@/lib/analytics/workouts';
 import { clockOf, lastStress, outlook, tonight, usualWake } from '@/lib/analytics/home-view';
 import { breakdownCounts, periodAverage, periodRange, rangeLabel, trendPoints } from '@/lib/analytics/trend-view';
 import { deviation, recoveryInsight } from '@/lib/analytics/recovery-view';
@@ -484,5 +485,28 @@ describe('home view', () => {
     const text = outlook({ recovery: 80, strain: 9, evening: true, tonight: null });
     expect(text).toContain('Recovery de 80 %');
     expect(text).toContain('sous ton objectif (14,0 à 18,0)');
+  });
+});
+
+describe('activity and nap detection', () => {
+  const hr = Array.from({ length: 30 * 60 }, (_, i) => ({ ts: i, bpm: 125 }));
+  const still = hr.map((h) => ({ ts: h.ts, x: 0, y: 0, z: 1 }));
+  const swinging = hr.map((h) => ({ ts: h.ts, x: h.ts % 2 ? 0.3 : -0.3, y: 0, z: 0.9 }));
+  test('high HR with a still wrist (driving) is not an activity', () => {
+    expect(detectWorkouts(hr, 55, 187, DEFAULT_PROFILE, still)).toEqual([]);
+  });
+  test('high HR with a moving wrist for 30 min is one activity', () => {
+    const w = detectWorkouts(hr, 55, 187, DEFAULT_PROFILE, swinging);
+    expect(w.length).toBe(1);
+    expect(w[0].end - w[0].start).toBe(30 * 60);
+  });
+  test('under 15 min of effort is not an activity', () => {
+    expect(detectWorkouts(hr.slice(0, 12 * 60), 55, 187, DEFAULT_PROFILE, swinging)).toEqual([]);
+  });
+  test('a nap at an awake heart rate is dropped, a real one kept', () => {
+    const s = (restingHr: number, isNap: boolean) => ({ start: restingHr, end: 0, isNap, restingHr }) as unknown as SleepSession;
+    const kept = plausibleSleeps([s(53, false), s(90, true), s(75, true), s(62, true)], 53);
+    expect(kept.map((x) => x.restingHr)).toEqual([53, 62]);
+    expect(plausibleSleeps([s(90, true)], null).length).toBe(1);
   });
 });
