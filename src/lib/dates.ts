@@ -82,3 +82,9 @@ export function ago(ts: number, now = Date.now() / 1000): string {
   if (s < 86400) return `il y a ${Math.floor(s / 3600)} h`;
   return `il y a ${Math.floor(s / 86400)} j`;
 }
+
+/** "Mer. 9" (sep " ") or "Mer.\n9" for chart axes. */
+export function shortDay(key: string, sep = ' '): string {
+  const w = weekdayName(key);
+  return `${w.charAt(0).toUpperCase()}${w.slice(1, 3)}.${sep}${parseDayKey(key).getDate()}`;
+}

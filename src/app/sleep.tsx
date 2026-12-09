@@ -35,7 +35,7 @@ import {
 } from "@/lib/analytics/sleep-view";
 import { median } from "@/lib/analytics/stats";
 import { stressLevel, type StressLevel } from "@/lib/analytics/stress";
-import { hhmm, todayKey, weekdayLetter, weekdayName } from "@/lib/dates";
+import { hhmm, shortDay, todayKey, weekdayLetter } from "@/lib/dates";
 import { C, S } from "@/theme";
 
 const LEVEL_COLOR: Record<SleepLevel, string> = { low: DOWN, ok: "#9AA0A4", optimal: UP };
@@ -323,7 +323,7 @@ export default function SleepScreen() {
                 { values: data.week.map((d) => d?.sleepNeed ?? null), color: NEED_COLOR },
                 { values: data.week.map((d) => d?.sleepMinutes ?? null), color: HOURS_COLOR },
               ]}
-              labels={data.weekKeys.map(shortDay)}
+              labels={data.weekKeys.map((k) => shortDay(k))}
               format={hhmm}
               width={innerW}
             />
@@ -347,11 +347,6 @@ export default function SleepScreen() {
     </Screen>
   );
 }
-
-const shortDay = (key: string) => {
-  const w = weekdayName(key);
-  return `${w.charAt(0).toUpperCase()}${w.slice(1, 3)}. ${Number(key.slice(8))}`;
-};
 
 function Divider() {
   return <View style={{ height: 1, backgroundColor: "rgba(255,255,255,0.07)" }} />;

@@ -13,6 +13,7 @@ import { breakdown, change, curve, summary } from '@/lib/analytics/stress-view';
 import { strainBand, strainInsight } from '@/lib/analytics/strain-view';
 import { consistency, eveningMinutes, highStressShare, levelOf, sleepInsight, THRESHOLDS, typicalRange, wakeSpans } from '@/lib/analytics/sleep-view';
 import { sleepNeedParts } from '@/lib/analytics/engine';
+import { clockOf, lastStress, outlook, tonight, usualWake } from '@/lib/analytics/home-view';
 import { breakdownCounts, periodAverage, periodRange, rangeLabel, trendPoints } from '@/lib/analytics/trend-view';
 import { deviation, recoveryInsight } from '@/lib/analytics/recovery-view';
 import { zoneSeconds } from '@/lib/analytics/strain';
@@ -457,5 +458,31 @@ describe('trend view', () => {
     expect(weeks).toHaveLength(26);
     expect(weeks[25]).toEqual({ from: '2026-12-03', to: '2026-12-09', value: 70 });
     expect(rangeLabel({ from: '2026-08-31', to: '2026-09-29' })).toBe('31 août – 29 sept. 2026');
+  });
+});
+
+describe('home view', () => {
+  const profile = { sleepNeedHours: 7.5 } as Parameters<typeof tonight>[0];
+
+  test('tonight: need counted back from the wake time, stretched by efficiency', () => {
+    const t = tonight(profile, { strain: 14, sleepNeed: 480, sleepMinutes: 480 }, 7 * 60, 0.9, 15 * 60);
+    expect(t.need).toBe(470); // 450 base + 20 strain, no debt
+    expect(clockOf(t.bedtime)).toBe('22:18'); // 7:00 − 470 / 0.9 min
+    expect(t.now).toBe(false);
+    expect(tonight(profile, null, 7 * 60, 0.9, 23 * 60).now).toBe(true);
+    expect(tonight(profile, null, 7 * 60, 0.9, 6 * 60).now).toBe(true);
+    expect(tonight(profile, null, 7 * 60, 0.9, 8 * 60).now).toBe(false);
+  });
+
+  test('usual wake, last stress, outlook', () => {
+    const at = (h: number, m = 0) => new Date(2026, 11, 9, h, m).getTime() / 1000;
+    expect(usualWake([at(6), at(7)])).toBe(null);
+    expect(usualWake([at(6), at(7), at(6, 30)])).toBe(390);
+    const stress = { series: [0.5, 1.2, -1, -1], avg: 0.8, low: 0, medium: 0, high: 0, active: 0 };
+    expect(lastStress(stress, 1000)).toEqual({ value: 1.2, ts: 1300 });
+    expect(lastStress(null, 0)).toBe(null);
+    const text = outlook({ recovery: 80, strain: 9, evening: true, tonight: null });
+    expect(text).toContain('Recovery de 80 %');
+    expect(text).toContain('sous ton objectif (14,0 à 18,0)');
   });
 });

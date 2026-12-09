@@ -13,13 +13,23 @@ import { Body, Label, Num } from './text';
 export function Screen({
   children,
   glow = C.bgTop,
+  bg = C.bg,
   header = false,
+  overlay,
   ...p
-}: ScrollViewProps & { children: ReactNode; glow?: string; header?: boolean }) {
+}: ScrollViewProps & {
+  children: ReactNode;
+  glow?: string;
+  /** Page colour under the glow. */
+  bg?: string;
+  header?: boolean;
+  /** Drawn above the scroll view, e.g. a floating button. */
+  overlay?: ReactNode;
+}) {
   const insets = useSafeAreaInsets();
   return (
-    <View style={{ flex: 1, backgroundColor: C.bg }}>
-      <LinearGradient colors={[glow, C.bg]} style={{ position: 'absolute', left: 0, right: 0, top: 0, height: 420 }} />
+    <View style={{ flex: 1, backgroundColor: bg }}>
+      <LinearGradient colors={[glow, bg]} style={{ position: 'absolute', left: 0, right: 0, top: 0, height: 420 }} />
       <ScrollView
         {...p}
         contentInsetAdjustmentBehavior="never"
@@ -31,6 +41,7 @@ export function Screen({
         }}>
         {children}
       </ScrollView>
+      {overlay}
     </View>
   );
 }
