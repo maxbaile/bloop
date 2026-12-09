@@ -48,6 +48,12 @@ const clamp = (v: number) => Math.max(0, Math.min(3, v));
 
 /** Mean beat-to-beat gravity change above which the wearer counts as moving (g). */
 const MOVING_G = 0.06;
+/**
+ * Mean per-second gravity change over a 5-min bucket above which it is activity, not stress.
+ * Higher than MOVING_G: on a real evening on the couch, fidgeting gave a median of 0.07 and
+ * blanked half the buckets as "activity"; walking, cooking or driving sit at 0.15–0.45.
+ */
+const ACTIVE_G = 0.15;
 
 export function stressDay(input: {
   from: number;
@@ -101,7 +107,7 @@ export function stressDay(input: {
       continue;
     }
     const meanHr = hs / hn;
-    if (meanHr >= activeHr || (gn >= 10 && motion / gn > MOVING_G)) {
+    if (meanHr >= activeHr || (gn >= 10 && motion / gn > ACTIVE_G)) {
       series.push(ACTIVITY);
       out.active += span / 60;
       continue;

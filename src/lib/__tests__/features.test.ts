@@ -576,3 +576,14 @@ describe('activity HR must follow movement', () => {
     expect(build(108)).toHaveLength(1);
   });
 });
+
+describe('stress buckets while fidgeting', () => {
+  test('small couch movements are scored as stress, not blanked as activity', () => {
+    const hr = Array.from({ length: 3600 }, (_, i) => ({ ts: i, bpm: 80 }));
+    // Mean per-second change ≈ 0.08 g: above the workout motion bar, below real activity.
+    const g = hr.map((h) => ({ ts: h.ts, x: (h.ts % 2) * 0.08, y: 0, z: 1 }));
+    const day = stressDay({ from: 0, to: 3600, hr, rr: [], gravity: g, restingHr: 53, stressRef: 76, baselineHrv: null, maxHr: 191 });
+    expect(day.active).toBe(0);
+    expect(day.low).toBe(60);
+  });
+});
