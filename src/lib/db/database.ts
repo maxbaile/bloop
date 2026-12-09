@@ -155,6 +155,18 @@ export async function hrRange(db: DB, from: number, to: number): Promise<HRSampl
   return db.getAllAsync<HRSample>('SELECT ts, bpm FROM hr WHERE ts >= ? AND ts < ? ORDER BY ts', from, to);
 }
 
+/** Last `windowS` s of R-R ending at the newest stored beat, with HR over the same span (±2 s). */
+export async function recentRrHr(db: DB, windowS: number): Promise<{ rr: RRSample[]; hr: HRSample[] }> {
+  const last = await db.getFirstAsync<{ ts: number | null }>('SELECT MAX(ts) AS ts FROM rr');
+  if (last?.ts == null) return { rr: [], hr: [] };
+  const from = last.ts - windowS;
+  const [rr, hr] = await Promise.all([
+    db.getAllAsync<RRSample>('SELECT ts, ms FROM rr WHERE ts > ? ORDER BY ts, seq', from),
+    hrRange(db, from - 2, last.ts + 3),
+  ]);
+  return { rr, hr };
+}
+
 export async function latestHrTs(db: DB): Promise<number | null> {
   const r = await db.getFirstAsync<{ ts: number | null }>('SELECT MAX(ts) AS ts FROM hr');
   return r?.ts ?? null;

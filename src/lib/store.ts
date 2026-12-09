@@ -25,8 +25,10 @@ export type AppState = {
   hr: number | null;
   /** When `hr` was last measured (ms). */
   hrAt: number | null;
-  /** Rolling RMSSD over the last ~60 live beats. */
+  /** RMSSD over the last 5 min of synced beats (fallback: live beats). */
   liveHrv: number | null;
+  /** End of the window behind `liveHrv` (unix s). */
+  liveHrvAt: number | null;
   lastSync: number | null;
   syncing: { records: number } | null;
   /** Records saved by the last finished sync. */
@@ -63,6 +65,7 @@ let state: AppState = {
   hrAt: null,
   hr: null,
   liveHrv: null,
+  liveHrvAt: null,
   lastSync: null,
   syncing: null,
   lastSyncRecords: null,

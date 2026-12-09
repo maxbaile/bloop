@@ -14,11 +14,11 @@ import { AppState as RNAppState } from 'react-native';
 
 import { WhoopBle, type Channel } from '@modules/whoop-ble';
 import { formatAlarm, goodMomentToWake, wakeToArm } from '@/lib/alarm';
-import { anchorLive, hrvRmssd } from '@/lib/analytics/hrv';
+import { anchorLive, RECENT_MAX_AGE_S, RECENT_WINDOW_S, recentHrv } from '@/lib/analytics/hrv';
 import { median } from '@/lib/analytics/stats';
 import type { HRSample, RRSample } from '@/lib/analytics/types';
 import { clock as clockText, dayKeyOfTs } from '@/lib/dates';
-import { insertStreams, kvGet, kvSet, openDb } from '@/lib/db/database';
+import { insertStreams, kvGet, kvSet, openDb, recentRrHr } from '@/lib/db/database';
 import { recompute, saveSetting } from '@/lib/data/repo';
 import { countLiveRr, countNotification, recordConnect, recordSync, sampleDevices } from '@/lib/diagnostics';
 import { noteHrStored } from '@/lib/health';
@@ -70,8 +70,7 @@ class StrapClient {
   private generation = 0;
 
   private hrWindow: { t: number; v: number }[] = [];
-  /** Last live beats (HR-anchored, `gap` where one was dropped); emptied on every disconnect. */
-  private rrWindow: RRSample[] = [];
+  /** The last live packet ended on a rejected interval (diagnostic counts only). */
   private liveGap = false;
   private liveHr: HRSample[] = [];
   private liveRr: RRSample[] = [];
@@ -126,6 +125,7 @@ class StrapClient {
     this.started = true;
     const ble = WhoopBle;
     this.lastSyncAttempt = (await kvGet<number>(await openDb('bloop.db'), 'lastSyncAttempt')) ?? 0;
+    this.refreshHistoryHrv();
 
     ble.addListener('onState', ({ state }) => {
       log(`Bluetooth: ${state}`);
@@ -431,9 +431,8 @@ class StrapClient {
     if (this.idleTimer) clearTimeout(this.idleTimer);
     this.periodic = this.keepAlive = this.liveFlushTimer = this.idleTimer = null;
     this.hrWindow = [];
-    this.rrWindow = [];
     this.liveGap = false;
-    setState({ syncing: null, liveHrv: null });
+    setState({ syncing: null, liveHrv: null, liveHrvAt: null });
   }
 
   private onNotify(channel: Channel, bytes: Uint8Array) {
@@ -543,8 +542,6 @@ class StrapClient {
     const { beats, endsDropped } = anchorLive(rr, hr, ts, this.liveGap);
     this.liveGap = endsDropped;
     if (rr.length) countLiveRr(rr.length, beats.length);
-    // Two minutes at most: live HRV never spans an old stretch of beats.
-    this.rrWindow = [...this.rrWindow.filter((b) => b.ts > ts - 120), ...beats].slice(-90);
     this.liveHr.push({ ts, bpm: hr });
     this.nightHr.push({ ts, bpm: hr });
     // Smart alarm runs off the beat stream, not timers: iOS may freeze JS timers in the
@@ -556,12 +553,29 @@ class StrapClient {
     sampleDevices();
     if (this.nightHr[0].ts < ts - NIGHT_HR_S) this.nightHr = this.nightHr.filter((s) => s.ts >= ts - NIGHT_HR_S);
     for (const ms of rr) this.liveRr.push({ ts, ms });
+    // The synced window ages between syncs (every 15 min, longer if one fails): drop it once too old,
+    // so neither the tile nor the live stress keeps using it.
+    const hrvAt = getState().liveHrvAt;
+    const hrvExpired = hrvAt !== null && ts - hrvAt > RECENT_MAX_AGE_S;
     setState({
       hr: Math.round(median(this.hrWindow.map((s) => s.v))!),
       hrAt: now,
-      liveHrv: this.rrWindow.length >= 30 ? Math.round(hrvRmssd(this.rrWindow) ?? 0) || null : null,
+      ...(hrvExpired ? { liveHrv: null, liveHrvAt: null } : {}),
       worn: true,
     });
+  }
+
+  /** Live HRV from the strap's synced beats: call after a sync and at start. */
+  private async refreshHistoryHrv() {
+    try {
+      const { rr, hr } = await recentRrHr(await openDb('bloop.db'), RECENT_WINDOW_S);
+      const r = recentHrv(rr, hr, Math.floor(Date.now() / 1000));
+      // Live beats can't stand in: the realtime stream loses most of them (≈14 R-R/min at 88 bpm
+      // measured), so their successive differences span skipped beats. No fresh window → "—".
+      setState({ liveHrv: r?.value ?? null, liveHrvAt: r?.at ?? null });
+    } catch {
+      // keep the previous value
+    }
   }
 
   private async flushLive() {
@@ -661,6 +675,7 @@ class StrapClient {
       await saveSetting('lastSync', now);
       await recompute(oldest !== null ? dayKeyOfTs(oldest) : undefined);
     }
+    await this.refreshHistoryHrv();
   }
 
   private keepAliveTick() {

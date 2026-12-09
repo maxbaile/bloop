@@ -2,7 +2,7 @@
 import { describe, expect, test } from 'bun:test';
 
 import { analyzeDay, type DayHistory } from '../analytics/engine';
-import { beatsOf, cleanRR, hrvRmssd, rmssd } from '../analytics/hrv';
+import { beatsOf, cleanRR, hrvRmssd, recentHrv, rmssd } from '../analytics/hrv';
 import { recoveryBand, recoveryScore } from '../analytics/recovery';
 import { stageEpochs } from '../analytics/sleep';
 import { strainFromTrimp } from '../analytics/strain';
@@ -144,5 +144,26 @@ describe('sleep stage model', () => {
   });
   test('epochs without data are wake', () => {
     expect(stages.slice(n - 20).every((s) => s === 'wake')).toBe(true);
+  });
+});
+
+describe('recentHrv', () => {
+  const t0 = 1_800_000_000;
+  // 400 beats of ~800 ms alternating +-20 ms: RMSSD 40, all within 25 % of the 75 bpm HR.
+  const rr = beatsOf(Array.from({ length: 400 }, (_, i) => (i % 2 ? 820 : 780)), t0);
+  const hr: HRSample[] = Array.from({ length: 340 }, (_, i) => ({ ts: t0 + i, bpm: 75 }));
+  const end = rr[rr.length - 1].ts;
+
+  test('clean 5-min window gives a value stamped at the newest beat', () => {
+    const r = recentHrv(rr, hr, end + 30);
+    expect(r?.at).toBe(end);
+    expect(r?.value).toBeGreaterThan(30);
+    expect(r?.value).toBeLessThan(50);
+  });
+  test('data older than 10 min gives null', () => {
+    expect(recentHrv(rr, hr, end + 601)).toBeNull();
+  });
+  test('too few beats gives null', () => {
+    expect(recentHrv(rr.slice(0, 15), hr, rr[14].ts + 5)).toBeNull();
   });
 });
