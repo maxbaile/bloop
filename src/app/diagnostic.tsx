@@ -6,6 +6,7 @@ import { Body, Label, Num } from '@/components/text';
 import { Card, Icon, Screen, Section } from '@/components/ui';
 import { useDiagnostics } from '@/hooks/use-diagnostics';
 import type { MetricPoint } from '@/lib/db/database';
+import { hrvCaption } from '@/lib/analytics/hrv';
 import { ago, clock } from '@/lib/dates';
 import { drainRate, hoursLeft, type Drain } from '@/lib/diagnostics/drain';
 import { useApp } from '@/lib/store';
@@ -28,6 +29,7 @@ export default function DiagnosticScreen() {
   const strapBattery = useApp((s) => s.battery);
   const strapCharging = useApp((s) => s.charging);
   const liveHrv = useApp((s) => s.liveHrv);
+  const liveHrvAt = useApp((s) => s.liveHrvAt);
   const lastSync = useApp((s) => s.lastSync);
   const firmware = useApp((s) => s.firmware);
 
@@ -135,7 +137,7 @@ export default function DiagnosticScreen() {
                 : 'aucun reçu'
             }
           />
-          <Row label="VFC en direct" value={liveHrv ? `${liveHrv} ms` : 'pas assez de R-R propres'} />
+          <Row label="VFC en direct" value={liveHrv ? `${liveHrv} ms${liveHrvAt ? ` · ${hrvCaption(liveHrvAt, d.now).slice(8)}` : ''}` : 'pas assez de R-R propres'} />
           <Body size={12} color={C.text3}>
             Au repos, on attend environ 1 R-R par seconde. Le bracelet mesure les battements optiquement : en journée,
             le mouvement en fait rater ou en invente, donc Bloop ne garde que ceux qui collent à la FC du bracelet

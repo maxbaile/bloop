@@ -14,11 +14,11 @@ import { AppState as RNAppState } from 'react-native';
 
 import { WhoopBle, type Channel } from '@modules/whoop-ble';
 import { formatAlarm, goodMomentToWake, wakeToArm } from '@/lib/alarm';
-import { anchorLive, hrvRmssd } from '@/lib/analytics/hrv';
+import { anchorLive, hrvRmssd, RECENT_WINDOW_S, recentHrv } from '@/lib/analytics/hrv';
 import { median } from '@/lib/analytics/stats';
 import type { HRSample, RRSample } from '@/lib/analytics/types';
 import { clock as clockText, dayKeyOfTs } from '@/lib/dates';
-import { insertStreams, kvGet, kvSet, openDb } from '@/lib/db/database';
+import { insertStreams, kvGet, kvSet, openDb, recentRrHr } from '@/lib/db/database';
 import { recompute, saveSetting } from '@/lib/data/repo';
 import { countLiveRr, countNotification, recordConnect, recordSync, sampleDevices } from '@/lib/diagnostics';
 import { noteHrStored } from '@/lib/health';
@@ -52,6 +52,8 @@ type SyncTrigger = 'connect' | 'periodic' | 'strap' | 'foreground' | 'manual';
 const COMMAND_GAP_MS = 250;
 const SMART_WAKE_CHECK_MS = 30_000;
 const NIGHT_HR_S = 70 * 60;
+/** A synced HRV value older than this yields to the live-beat fallback. */
+const HRV_STALE_S = 90;
 
 class StrapClient {
   private started = false;
@@ -126,6 +128,7 @@ class StrapClient {
     this.started = true;
     const ble = WhoopBle;
     this.lastSyncAttempt = (await kvGet<number>(await openDb('bloop.db'), 'lastSyncAttempt')) ?? 0;
+    this.refreshHistoryHrv();
 
     ble.addListener('onState', ({ state }) => {
       log(`Bluetooth: ${state}`);
@@ -433,7 +436,7 @@ class StrapClient {
     this.hrWindow = [];
     this.rrWindow = [];
     this.liveGap = false;
-    setState({ syncing: null, liveHrv: null });
+    setState({ syncing: null, liveHrv: null, liveHrvAt: null });
   }
 
   private onNotify(channel: Channel, bytes: Uint8Array) {
@@ -556,12 +559,27 @@ class StrapClient {
     sampleDevices();
     if (this.nightHr[0].ts < ts - NIGHT_HR_S) this.nightHr = this.nightHr.filter((s) => s.ts >= ts - NIGHT_HR_S);
     for (const ms of rr) this.liveRr.push({ ts, ms });
+    // Live beats are sparse (most are lost): only a fallback when the synced value is missing or stale.
+    const live = this.rrWindow.length >= 30 ? Math.round(hrvRmssd(this.rrWindow) ?? 0) || null : null;
+    const st = getState();
+    const histFresh = st.liveHrv !== null && st.liveHrvAt !== null && ts - st.liveHrvAt <= HRV_STALE_S;
     setState({
       hr: Math.round(median(this.hrWindow.map((s) => s.v))!),
       hrAt: now,
-      liveHrv: this.rrWindow.length >= 30 ? Math.round(hrvRmssd(this.rrWindow) ?? 0) || null : null,
+      ...(live !== null && !histFresh ? { liveHrv: live, liveHrvAt: ts } : {}),
       worn: true,
     });
+  }
+
+  /** Live HRV from the strap's synced beats: call after a sync and at start. */
+  private async refreshHistoryHrv() {
+    try {
+      const { rr, hr } = await recentRrHr(await openDb('bloop.db'), RECENT_WINDOW_S);
+      const r = recentHrv(rr, hr, Math.floor(Date.now() / 1000));
+      if (r) setState({ liveHrv: r.value, liveHrvAt: r.at });
+    } catch {
+      // keep the previous value
+    }
   }
 
   private async flushLive() {
@@ -661,6 +679,7 @@ class StrapClient {
       await saveSetting('lastSync', now);
       await recompute(oldest !== null ? dayKeyOfTs(oldest) : undefined);
     }
+    await this.refreshHistoryHrv();
   }
 
   private keepAliveTick() {

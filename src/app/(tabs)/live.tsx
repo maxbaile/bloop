@@ -19,6 +19,7 @@ import { useLiveStress } from "@/hooks/use-live-stress";
 import { strainTarget } from "@/lib/analytics/recovery";
 import { effectiveMaxHr, zoneSeconds } from "@/lib/analytics/strain";
 import { stressLevel } from "@/lib/analytics/stress";
+import { hrvCaption } from "@/lib/analytics/hrv";
 import { strap } from "@/lib/ble/client";
 import { ago, todayKey } from "@/lib/dates";
 import {
@@ -220,6 +221,7 @@ function IdleView({
 }) {
   const mode = useApp((s) => s.mode);
   const liveHrv = useApp((s) => s.liveHrv);
+  const liveHrvAt = useApp((s) => s.liveHrvAt);
   const battery = useApp((s) => s.battery);
   const stress = useLiveStress();
   const level = stress.value === null ? null : stressLevel(stress.value);
@@ -246,7 +248,7 @@ function IdleView({
             unit="ms"
           />
           <Text style={{ color: C.text3, fontSize: 12 }}>
-            RMSSD · 60 derniers battements
+            {hrvCaption(mode === "demo" ? null : liveHrvAt, now)}
           </Text>
         </Tile>
         <Tile style={{ width: tileW }} onPress={() => router.push("/stress")}>

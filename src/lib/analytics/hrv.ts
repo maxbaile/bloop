@@ -131,6 +131,37 @@ export function anchorRR(rr: RRSample[], hr: HRSample[], tolerance = HR_ANCHOR):
   return out;
 }
 
+/** Window of synced beats behind the live HRV tile. */
+export const RECENT_WINDOW_S = 300;
+/** Newest synced beat older than this: no live value from history. */
+export const RECENT_MAX_AGE_S = 600;
+
+/**
+ * HRV of the last 5 minutes of the strap's synced beats (`rr` ending at its newest beat, `hr` over
+ * the same span), anchored to HR. Null when the newest beat is over 10 min old or fewer than 20
+ * successive pairs remain. `at` is the window end (unix s).
+ */
+export function recentHrv(rr: RRSample[], hr: HRSample[], now: number): { value: number; at: number } | null {
+  if (!rr.length) return null;
+  const at = rr[rr.length - 1].ts;
+  if (now - at > RECENT_MAX_AGE_S) return null;
+  const from = at - RECENT_WINDOW_S;
+  const v = hrvRmssd(
+    anchorRR(
+      rr.filter((b) => b.ts > from),
+      hr,
+    ),
+    MIN_BEATS,
+  );
+  return v === null ? null : { value: Math.round(v), at };
+}
+
+/** French caption age for a live HRV window end: '5 dernières min', or 'il y a N min' past 90 s. */
+export function hrvCaption(at: number | null, now: number): string {
+  const age = at === null ? 0 : now - at;
+  return age > 90 ? `RMSSD · il y a ${Math.round(age / 60)} min` : 'RMSSD · 5 dernières min';
+}
+
 /** Live variant: one realtime packet's intervals checked against its HR, stamped `ts`. */
 export function anchorLive(
   rr: number[],
