@@ -106,8 +106,20 @@ export type StreamBatch = {
   raw?: { ts: number; hex: string }[];
 };
 
+/**
+ * Every transaction on the shared connection goes through this queue: expo-sqlite has one
+ * connection, so a live flush starting BEGIN while a history chunk or saveDay is mid-transaction
+ * would fail, and its rollback could abort the other writer.
+ */
+let writes: Promise<unknown> = Promise.resolve();
+export function serialWrite<T>(fn: () => Promise<T>): Promise<T> {
+  const run = writes.then(fn, fn);
+  writes = run.catch(() => undefined);
+  return run;
+}
+
 export async function insertStreams(db: DB, b: StreamBatch) {
-  await db.withTransactionAsync(async () => {
+  await serialWrite(() => db.withTransactionAsync(async () => {
     await bulkInsert(db, 'hr', ['ts', 'bpm'], (b.hr ?? []).map((s) => [s.ts, s.bpm]));
     await bulkInsert(db, 'rr', ['ts', 'seq', 'ms'], withSeq(b.rr ?? []));
     await bulkInsert(db, 'gravity', ['ts', 'x', 'y', 'z'], (b.gravity ?? []).map((s) => [s.ts, s.x, s.y, s.z]));
@@ -120,7 +132,7 @@ export async function insertStreams(db: DB, b: StreamBatch) {
     );
     await bulkInsert(db, 'event', ['ts', 'kind'], (b.events ?? []).map((e) => [e.ts, e.kind]));
     await bulkInsert(db, 'raw_frame', ['ts', 'hex'], (b.raw ?? []).map((r) => [r.ts, r.hex]));
-  });
+  }));
 }
 
 export async function loadStreams(db: DB, from: number, to: number) {
@@ -150,7 +162,7 @@ export async function oldestHrTs(db: DB): Promise<number | null> {
 // ── Derived results ───────────────────────────────────────────────────────────
 
 export async function saveDay(db: DB, m: DayMetrics, sleeps: SleepSession[], workouts: Workout[]) {
-  await db.withTransactionAsync(async () => {
+  await serialWrite(() => db.withTransactionAsync(async () => {
     await db.runAsync('INSERT OR REPLACE INTO day_metric (day, json) VALUES (?, ?)', m.day, JSON.stringify(m));
     await db.runAsync('DELETE FROM sleep_session WHERE day = ?', m.day);
     await db.runAsync('DELETE FROM workout WHERE day = ?', m.day);
@@ -160,7 +172,7 @@ export async function saveDay(db: DB, m: DayMetrics, sleeps: SleepSession[], wor
     for (const w of workouts) {
       await db.runAsync('INSERT OR REPLACE INTO workout (start, day, json) VALUES (?, ?, ?)', w.start, m.day, JSON.stringify(w));
     }
-  });
+  }));
 }
 
 export async function loadDays(db: DB, fromDay: string, toDay: string): Promise<DayMetrics[]> {

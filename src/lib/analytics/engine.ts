@@ -41,6 +41,8 @@ export type DayResult = {
 };
 
 const LOOKBACK = 12 * 3600;
+/** Data after midnight read to confirm a sleep that ends late in the evening is over. */
+export const SLEEP_CONFIRM = 3600;
 
 export function sleepNeedMinutes(profile: Profile, prev: DayHistory | undefined): number {
   let need = profile.sleepNeedHours * 60;
@@ -60,14 +62,17 @@ export function analyzeDay(input: DayInput): DayResult {
 
   // Sleep: sessions that end inside this day and are over: 15 min of data after their end, so a
   // night is never "analysed" while its owner may still be asleep.
-  const lastData = input.hr.length ? Math.min(until, input.hr[input.hr.length - 1].ts) : until;
+  // Detection reads up to an hour past midnight, so a session ending at 23:50 can be confirmed and
+  // one running across midnight is seen whole (and left to the next day, which owns its end).
+  const detectTo = Math.min(dayEnd + SLEEP_CONFIRM, now);
+  const lastData = input.hr.length ? Math.min(detectTo, input.hr[input.hr.length - 1].ts) : until;
   const sessions = detectSleep(
     winFrom,
-    until,
-    window(input.hr, winFrom, until),
-    window(rr, winFrom, until),
-    window(input.gravity, winFrom, until),
-  ).filter((s) => s.end >= dayStart && s.end <= lastData - 900);
+    detectTo,
+    window(input.hr, winFrom, detectTo),
+    window(rr, winFrom, detectTo),
+    window(input.gravity, winFrom, detectTo),
+  ).filter((s) => s.end >= dayStart && s.end <= until && s.end <= lastData - 900);
 
   const nights = sessions.filter((s) => !s.isNap);
   const main = nights.reduce<SleepSession | null>((b, s) => (!b || s.asleep > b.asleep ? s : b), null);

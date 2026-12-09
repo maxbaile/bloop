@@ -570,6 +570,8 @@ class StrapClient {
     try {
       await insertStreams(await openDb('bloop.db'), { hr });
     } catch (e) {
+      // Keep the samples for the next flush rather than losing them.
+      this.liveHr = [...hr, ...this.liveHr];
       log(`Écriture live échouée: ${(e as Error).message}`);
     }
   }
