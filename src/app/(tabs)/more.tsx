@@ -1,9 +1,10 @@
 import { router } from 'expo-router';
-import { useState } from 'react';
-import { Alert, Pressable, View } from 'react-native';
+import type { SFSymbol } from 'expo-symbols';
+import { useState, type ReactNode } from 'react';
+import { Alert, Pressable, Text, View } from 'react-native';
 
-import { Body, Label, Num } from '@/components/text';
-import { Card, Icon, Screen, Section } from '@/components/ui';
+import { caps } from '@/components/panel';
+import { Icon, Screen, Tile } from '@/components/ui';
 import { effectiveMaxHr } from '@/lib/analytics/strain';
 import { formatAlarm } from '@/lib/alarm';
 import { ago } from '@/lib/dates';
@@ -12,45 +13,59 @@ import { strap } from '@/lib/ble/client';
 import { useApp } from '@/lib/store';
 import { C, S } from '@/theme';
 
+/** One line of a settings tile: icon, title, optional value, a chevron when it opens something. */
 function Row({
   icon,
   title,
   value,
   onPress,
-  color = C.text,
   last,
 }: {
-  icon: Parameters<typeof Icon>[0]['name'];
+  icon: SFSymbol;
   title: string;
   value?: string;
   onPress?: () => void;
-  color?: string;
   last?: boolean;
 }) {
   return (
     <Pressable
       onPress={onPress}
       disabled={!onPress}
+      accessibilityRole={onPress ? 'button' : undefined}
       style={({ pressed }) => ({
         flexDirection: 'row',
         alignItems: 'center',
         gap: S.md,
-        paddingVertical: 14,
+        minHeight: 52,
+        paddingVertical: S.md,
         borderBottomWidth: last ? 0 : 1,
-        borderBottomColor: C.line,
+        borderBottomColor: C.divider,
         opacity: pressed ? 0.6 : 1,
       })}>
-      <Icon name={icon} color={color === C.text ? C.text2 : color} size={17} />
-      <Body style={{ flex: 1 }} color={color}>
+      <Icon name={icon} color={C.text2} size={16} />
+      <Text numberOfLines={2} style={{ color: C.text, fontSize: 15, flex: 1 }}>
         {title}
-      </Body>
+      </Text>
       {value && (
-        <Body color={C.text2} size={14}>
+        <Text numberOfLines={1} style={{ color: C.text2, fontSize: 14, fontVariant: ['tabular-nums'], maxWidth: '45%' }}>
           {value}
-        </Body>
+        </Text>
       )}
-      {onPress && <Icon name="chevron.right" size={12} color={C.text3} />}
+      {onPress && <Icon name="chevron.right" size={13} color={C.text2} />}
     </Pressable>
+  );
+}
+
+/** Small capitals above a tile, with an optional action on the right. */
+function Group({ title, right, children }: { title: string; right?: ReactNode; children?: ReactNode }) {
+  return (
+    <View style={{ gap: S.sm }}>
+      <View style={{ flexDirection: 'row', alignItems: 'center', paddingHorizontal: 2 }}>
+        <Text style={[caps(12), { color: C.text2, flex: 1 }]}>{title}</Text>
+        {right}
+      </View>
+      {children}
+    </View>
   );
 }
 
@@ -78,28 +93,28 @@ export default function More() {
   };
 
   return (
-    <Screen>
-      <Label size={16} color={C.text}>
-        Plus
-      </Label>
+    <Screen glow={C.pageTop} bg={C.page}>
+      <View style={{ height: 34, alignItems: 'center', justifyContent: 'center' }}>
+        <Text style={[caps(13), { color: C.text, letterSpacing: 1.6 }]}>Plus</Text>
+      </View>
 
-      <Card onPress={() => router.push('/profile')} style={{ flexDirection: 'row', alignItems: 'center', gap: S.md }}>
-        <View style={{ width: 52, height: 52, borderRadius: 26, backgroundColor: C.cardHigh, alignItems: 'center', justifyContent: 'center' }}>
-          <Num size={24}>{(profile.name || 'B').slice(0, 1).toUpperCase()}</Num>
+      <Tile onPress={() => router.push('/profile')} style={{ flexDirection: 'row', alignItems: 'center', gap: S.md }}>
+        <View style={{ width: 52, height: 52, borderRadius: 26, backgroundColor: C.avatar, alignItems: 'center', justifyContent: 'center' }}>
+          <Text style={{ color: C.text, fontSize: 22, fontWeight: '700' }}>{(profile.name || 'B').slice(0, 1).toUpperCase()}</Text>
         </View>
-        <View style={{ flex: 1 }}>
-          <Label color={C.text} size={16}>
+        <View style={{ flex: 1, gap: 2 }}>
+          <Text numberOfLines={1} style={{ color: C.text, fontSize: 17, fontWeight: '600' }}>
             {profile.name || 'Mon profil'}
-          </Label>
-          <Body size={13} color={C.text2}>
+          </Text>
+          <Text numberOfLines={1} style={{ color: C.text2, fontSize: 14, fontVariant: ['tabular-nums'] }}>
             {profile.age} ans · {profile.weightKg} kg · FC max {effectiveMaxHr(profile)}
-          </Body>
+          </Text>
         </View>
-        <Icon name="chevron.right" size={12} color={C.text3} />
-      </Card>
+        <Icon name="chevron.right" size={13} color={C.text2} />
+      </Tile>
 
-      <Section title="Outils">
-        <Card style={{ paddingVertical: 0 }}>
+      <Group title="Outils">
+        <Tile style={{ paddingVertical: 0 }}>
           <Row
             icon="alarm.fill"
             title="Réveil intelligent"
@@ -112,11 +127,11 @@ export default function More() {
           <Row icon="wind" title="Respiration guidée" onPress={() => router.push('/breathe')} />
           <Row icon="heart.text.square.fill" title="Apple Santé" onPress={() => router.push('/apple-health')} />
           <Row icon="bell.fill" title="Notifications" onPress={() => router.push('/notifications')} last />
-        </Card>
-      </Section>
+        </Tile>
+      </Group>
 
-      <Section title="Bracelet">
-        <Card style={{ paddingVertical: 0 }}>
+      <Group title="Bracelet">
+        <Tile style={{ paddingVertical: 0 }}>
           {mode === 'demo' ? (
             <Row icon="sparkles" title="Mode démo actif" value="Données simulées" last />
           ) : (
@@ -133,11 +148,11 @@ export default function More() {
               <Row icon="gauge.with.dots.needle.33percent" title="Diagnostic technique" onPress={() => router.push('/diagnostic')} last />
             </>
           )}
-        </Card>
-      </Section>
+        </Tile>
+      </Group>
 
-      <Section title="Mode">
-        <Card style={{ paddingVertical: 0 }}>
+      <Group title="Mode">
+        <Tile style={{ paddingVertical: 0 }}>
           <Row
             icon={mode === 'demo' ? 'applewatch' : 'sparkles'}
             title={mode === 'demo' ? 'Utiliser mon vrai bracelet' : 'Passer en mode démo'}
@@ -145,37 +160,43 @@ export default function More() {
             last={mode !== 'demo'}
           />
           {mode === 'demo' && <Row icon="arrow.clockwise" title="Régénérer les données démo" onPress={() => ensureDemoSeeded(true)} last />}
-        </Card>
-      </Section>
+        </Tile>
+      </Group>
 
-      <Section title="Journal technique" right={<Pressable onPress={() => setShowLogs((v) => !v)}><Label size={12}>{showLogs ? 'Masquer' : 'Afficher'}</Label></Pressable>}>
+      <Group
+        title="Journal technique"
+        right={
+          <Pressable onPress={() => setShowLogs((v) => !v)} hitSlop={12} accessibilityRole="button">
+            <Text style={[caps(11), { color: C.text2 }]}>{showLogs ? 'Masquer' : 'Afficher'}</Text>
+          </Pressable>
+        }>
         {showLogs && (
-          <Card style={{ gap: 2 }}>
-            {logs.length === 0 && <Body size={12} color={C.text3}>Aucun événement.</Body>}
+          <Tile style={{ gap: 2 }}>
+            {logs.length === 0 && <Text style={{ color: C.text3, fontSize: 12 }}>Aucun événement.</Text>}
             {[...logs].reverse().slice(0, 80).map((l, i) => (
-              <Body key={i} size={11} color={C.text2} style={{ fontFamily: 'Menlo' }}>
+              <Text key={i} style={{ color: C.text2, fontSize: 11, lineHeight: 15, fontFamily: 'Menlo' }}>
                 {l}
-              </Body>
+              </Text>
             ))}
-          </Card>
+          </Tile>
         )}
-      </Section>
+      </Group>
 
-      <Section title="À propos">
-        <Card style={{ gap: S.sm }}>
-          <Body size={13} color={C.text2}>
+      <Group title="À propos">
+        <Tile style={{ gap: S.sm }}>
+          <Text style={{ color: C.text2, fontSize: 13, lineHeight: 18 }}>
             Bloop est un compagnon indépendant et 100 % hors ligne pour ton bracelet. Tes données ne quittent jamais ton
             téléphone : pas de compte, pas de cloud, pas d’abonnement.
-          </Body>
-          <Body size={13} color={C.text2}>
+          </Text>
+          <Text style={{ color: C.text2, fontSize: 13, lineHeight: 18 }}>
             Non affilié à WHOOP, Inc. Le nom « WHOOP » sert uniquement à identifier le matériel compatible. Bloop n’est pas un
             dispositif médical : Recovery, Strain, sommeil et VFC sont des estimations.
-          </Body>
-          <Body size={12} color={C.text3}>
+          </Text>
+          <Text style={{ color: C.text3, fontSize: 12, lineHeight: 17 }}>
             Protocole Bluetooth documenté par la communauté open source (my-whoop, goose, NOOP).
-          </Body>
-        </Card>
-      </Section>
+          </Text>
+        </Tile>
+      </Group>
     </Screen>
   );
 }

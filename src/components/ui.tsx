@@ -61,6 +61,18 @@ export function Card({ children, style, onPress }: { children: ReactNode; style?
   );
 }
 
+/** A flat WHOOP tile on the page colour (home, live, more); pressable when given `onPress`. */
+export function Tile({ children, onPress, style }: { children: ReactNode; onPress?: () => void; style?: ViewStyle }) {
+  const base = { backgroundColor: C.tile, borderRadius: 12, padding: S.lg };
+  return onPress ? (
+    <Pressable onPress={onPress} style={({ pressed }) => [base, style, { opacity: pressed ? 0.75 : 1 }]}>
+      {children}
+    </Pressable>
+  ) : (
+    <View style={[base, style]}>{children}</View>
+  );
+}
+
 export function Section({ title, right, children }: { title: string; right?: ReactNode; children: ReactNode }) {
   return (
     <View style={{ gap: S.sm }}>

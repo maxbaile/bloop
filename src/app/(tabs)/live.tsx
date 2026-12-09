@@ -34,10 +34,6 @@ import {
 import { useApp } from "@/lib/store";
 import { C, S } from "@/theme";
 
-const PAGE_TOP = "#212A31";
-const PAGE = "#131719";
-const TILE = "#292D30";
-
 const clock = (sec: number) => {
   const h = Math.floor(sec / 3600);
   const m = Math.floor((sec % 3600) / 60);
@@ -58,7 +54,7 @@ export default function LiveScreen() {
   const contentW = width - S.lg * 2;
 
   return (
-    <Screen glow={PAGE_TOP} bg={PAGE}>
+    <Screen glow={C.pageTop} bg={C.page}>
       <TopBar />
       {live.activity ? (
         <ActivityView
@@ -135,7 +131,7 @@ function Tile({
   style?: object;
 }) {
   const base = {
-    backgroundColor: TILE,
+    backgroundColor: C.tile,
     borderRadius: 12,
     padding: S.md,
     gap: 6,
@@ -299,8 +295,8 @@ function IdleView({
           opacity: pressed ? 0.85 : 1,
         })}
       >
-        <Icon name="figure.run" size={18} color={PAGE} />
-        <Text style={[caps(14), { color: PAGE, letterSpacing: 1.6 }]}>
+        <Icon name="figure.run" size={18} color={C.page} />
+        <Text style={[caps(14), { color: C.page, letterSpacing: 1.6 }]}>
           Démarrer une activité
         </Text>
       </Pressable>
@@ -395,7 +391,7 @@ function ActivityView({
         style={{
           height: 52,
           borderRadius: 12,
-          backgroundColor: done ? TILE : paused ? "#3A4045" : C.red,
+          backgroundColor: done ? C.tile : paused ? "#3A4045" : C.red,
           flexDirection: "row",
           alignItems: "center",
           justifyContent: "center",
@@ -689,7 +685,7 @@ function ActionButton({
       style={({ pressed }) => ({
         height: 50,
         borderRadius: 25,
-        backgroundColor: primary ? C.text : TILE,
+        backgroundColor: primary ? C.text : C.tile,
         alignItems: "center",
         justifyContent: "center",
         opacity: pressed ? 0.8 : 1,
@@ -698,7 +694,7 @@ function ActionButton({
       <Text
         style={[
           caps(13),
-          { color: primary ? PAGE : C.text, letterSpacing: 1.4 },
+          { color: primary ? C.page : C.text, letterSpacing: 1.4 },
         ]}
       >
         {label}

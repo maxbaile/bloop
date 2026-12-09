@@ -8,8 +8,10 @@ import { DarkTheme, Stack, ThemeProvider } from 'expo-router';
 import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
 import { useEffect } from 'react';
+import { Text } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 
+import { caps } from '@/components/panel';
 import { boot } from '@/lib/boot';
 import { setupNotifications } from '@/lib/notifications';
 import { useApp } from '@/lib/store';
@@ -88,9 +90,9 @@ export default function RootLayout() {
             options={{
               presentation: 'modal',
               headerShown: true,
-              headerTitle: 'Profil',
-              headerTitleStyle: { fontFamily: F.num },
-              headerStyle: { backgroundColor: C.card },
+              headerTitle: () => <Text style={[caps(13), { color: C.text, letterSpacing: 1.6 }]}>Profil</Text>,
+              headerStyle: { backgroundColor: C.page },
+              headerShadowVisible: false,
               headerTintColor: C.text,
             }}
           />
