@@ -14,9 +14,6 @@ import { useLive } from '@/lib/live';
 import { useApp } from '@/lib/store';
 import { C, S } from '@/theme';
 
-const PAGE_TOP = '#212A31';
-const PAGE = '#131719';
-const TILE = '#292D30';
 const OK = '#16E08E';
 const OUT = '#F2C14E';
 
@@ -43,7 +40,7 @@ export default function HealthScreen() {
   const v = (k: VitalKey) => health?.vitals.find((x) => x.key === k);
 
   return (
-    <Screen header glow={PAGE_TOP} bg={PAGE}>
+    <Screen header glow={C.pageTop} bg={C.page}>
       <Stack.Screen
         options={{
           headerTitle: () => (
@@ -74,7 +71,7 @@ export default function HealthScreen() {
         <Pressable
           onPress={() => Share.share({ message: report(day, health) })}
           style={({ pressed }) => ({
-            backgroundColor: TILE,
+            backgroundColor: C.tile,
             borderRadius: 12,
             padding: S.lg,
             flexDirection: 'row',
@@ -153,7 +150,7 @@ function Chip({ kind, children }: { kind: 'ok' | 'out' | 'none'; children: strin
 }
 
 function TileBox({ width, onPress, children }: { width: number; onPress?: () => void; children: ReactNode }) {
-  const base = { width, backgroundColor: TILE, borderRadius: 12, padding: S.md, gap: S.md };
+  const base = { width, backgroundColor: C.tile, borderRadius: 12, padding: S.md, gap: S.md };
   return onPress ? (
     <Pressable onPress={onPress} style={({ pressed }) => [base, { opacity: pressed ? 0.75 : 1 }]}>
       {children}

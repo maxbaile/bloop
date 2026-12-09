@@ -23,6 +23,14 @@ export const C = {
   rem: '#A54EEA',
   light: '#A39BF2',
   wake: '#D6D9DC',
+  /** WHOOP page (home, live, health, more): warm grey under a lighter top glow. */
+  page: '#131719',
+  pageTop: '#212A31',
+  /** Flat tile on the page; `tileFill` for chips and buttons inside one. */
+  tile: '#292D30',
+  tileFill: 'rgba(255,255,255,0.08)',
+  divider: 'rgba(255,255,255,0.07)',
+  avatar: '#4A5258',
 } as const;
 
 export const bandColor: Record<RecoveryBand, string> = { green: C.green, yellow: C.yellow, red: C.red };
