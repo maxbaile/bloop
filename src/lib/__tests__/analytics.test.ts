@@ -4,6 +4,7 @@ import { describe, expect, test } from 'bun:test';
 import { analyzeDay, type DayHistory } from '../analytics/engine';
 import { beatsOf, cleanRR, hrvRmssd, rmssd } from '../analytics/hrv';
 import { recoveryBand, recoveryScore } from '../analytics/recovery';
+import { stageEpochs } from '../analytics/sleep';
 import { strainFromTrimp } from '../analytics/strain';
 import { DEFAULT_PROFILE, type DayMetrics, type GravitySample, type HRSample, type RRSample } from '../analytics/types';
 import { dayKey } from '../dates';
@@ -124,5 +125,24 @@ describe('day boundary', () => {
     const main = res.sleeps.find((s) => !s.isNap);
     expect(main).toBeDefined();
     expect(Math.abs(main!.end - sleepTo)).toBeLessThan(1800);
+  });
+});
+
+describe('sleep stage model', () => {
+  // 7 h: a flat, low HR early (deep-like), an irregular, higher HR late (REM-like), still wrist.
+  const n = 7 * 120;
+  const ep = Array.from({ length: n }, (_, i) => {
+    const late = i > n / 2;
+    const wobble = late ? 6 * Math.sin(i / 3) : 0.3 * Math.sin(i / 7);
+    return { ts: i * 30, hasData: i < n - 20, still: 1, move: 0.0015, hr: (late ? 60 : 52) + wobble };
+  });
+  const stages = stageEpochs(ep);
+  const share = (st: string, a: number, b: number) => stages.slice(a, b).filter((s) => s === st).length / (b - a);
+  test('deep sits early, REM late', () => {
+    expect(share('deep', 0, n / 2)).toBeGreaterThan(share('deep', n / 2, n));
+    expect(share('rem', n / 2, n)).toBeGreaterThan(share('rem', 0, n / 2));
+  });
+  test('epochs without data are wake', () => {
+    expect(stages.slice(n - 20).every((s) => s === 'wake')).toBe(true);
   });
 });

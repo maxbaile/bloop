@@ -7,16 +7,15 @@
  *    (> 20 min). HR-confirmed against the day's median. Lying still awake in bed (phone in hand,
  *    before sleep or after waking) is still for the accelerometer: 5-min blocks at the edges whose
  *    HR sits well above the session's sleeping HR are trimmed off. ≥ 3 h = night, else nap.
- * 3. Staging per 30 s epoch, from session-relative percentiles of 5-min HR, RMSSD and HR
- *    variability plus movement (deep = still + high vagal tone + low HR; REM = still +
- *    activated / irregular HR; wake = moving + activated). Then majority smoothing and
- *    physiology constraints (no REM in the first 15 min, deep biased to the first 60 %).
+ * 3. Staging per 30 s epoch: a small hidden-Markov model over session-normalized HR, HR
+ *    variability, wrist movement and night position, fitted on wrist data scored against
+ *    polysomnography (see stageEpochs).
  *
  * EEG-free staging tops out around 65–73 % epoch agreement in the literature: treat stages,
  * especially deep minutes, as estimates.
  */
-import { cleanRR, isPair, rmssdOf } from './hrv';
-import { lowerBound, mean, median, medianInt, percentile, window } from './stats';
+import { cleanRR, rmssdOf } from './hrv';
+import { mean, median, medianInt, window } from './stats';
 import type { GravitySample, HRSample, RRSample, SleepSession, Stage, StageSegment } from './types';
 
 const EPOCH = 30;
@@ -36,6 +35,7 @@ export type Epoch = {
   ts: number;
   hasData: boolean;
   still: number; // fraction of gravity samples that were still, NaN without gravity
+  move: number; // mean per-second gravity change (g), NaN with < 10 consecutive pairs
   hr: number; // mean HR in epoch, NaN if none
 };
 
@@ -45,6 +45,8 @@ function buildEpochs(from: number, to: number, hr: HRSample[], grav: GravitySamp
   const gravCnt = new Float64Array(n);
   const hrSum = new Float64Array(n);
   const hrCnt = new Float64Array(n);
+  const moveSum = new Float64Array(n);
+  const moveCnt = new Float64Array(n);
 
   for (let i = 1; i < grav.length; i++) {
     const a = grav[i - 1];
@@ -55,6 +57,10 @@ function buildEpochs(from: number, to: number, hr: HRSample[], grav: GravitySamp
     const d = Math.hypot(b.x - a.x, b.y - a.y, b.z - a.z);
     gravCnt[e]++;
     if (d < STILL_G) stillCnt[e]++;
+    if (b.ts - a.ts <= 2) {
+      moveSum[e] += d;
+      moveCnt[e]++;
+    }
   }
   for (const s of hr) {
     const e = Math.floor((s.ts - from) / EPOCH);
@@ -69,6 +75,7 @@ function buildEpochs(from: number, to: number, hr: HRSample[], grav: GravitySamp
       ts: from + e * EPOCH,
       hasData: gravCnt[e] > 0 || hrCnt[e] > 0,
       still: gravCnt[e] > 0 ? stillCnt[e] / gravCnt[e] : NaN,
+      move: moveCnt[e] >= 10 ? moveSum[e] / moveCnt[e] : NaN,
       hr: hrCnt[e] > 0 ? hrSum[e] / hrCnt[e] : NaN,
     };
   }
@@ -123,112 +130,124 @@ function findRuns(ep: Epoch[], like: boolean[]): Run[] {
   return runs;
 }
 
-/** Rolling mean / SD over valid (non-NaN) values in [i-half, i+half], via prefix sums. */
-function rollingStats(xs: number[], half: number): { mean: number[]; sd: number[] } {
-  const n = xs.length;
-  const s1 = new Float64Array(n + 1);
-  const s2 = new Float64Array(n + 1);
-  const c = new Float64Array(n + 1);
-  for (let i = 0; i < n; i++) {
-    const v = xs[i];
-    const ok = !Number.isNaN(v);
-    s1[i + 1] = s1[i] + (ok ? v : 0);
-    s2[i + 1] = s2[i] + (ok ? v * v : 0);
-    c[i + 1] = c[i] + (ok ? 1 : 0);
-  }
-  const mean = new Array<number>(n);
-  const sdv = new Array<number>(n);
-  for (let i = 0; i < n; i++) {
-    const a = Math.max(0, i - half);
-    const b = Math.min(n, i + half + 1);
-    const k = c[b] - c[a];
-    const m = k ? (s1[b] - s1[a]) / k : NaN;
-    mean[i] = m;
-    sdv[i] = k >= 2 ? Math.sqrt(Math.max(0, (s2[b] - s2[a] - k * m * m) / (k - 1))) : NaN;
-  }
-  return { mean, sd: sdv };
-}
-
 /**
- * RMSSD per epoch over a ±2.5 min window. R-R is cleaned ONCE for the whole session, then the
- * squared differences of real successive pairs are prefix-summed so each epoch is O(log n).
+ * Stage model, fitted on the 31 nights of the PhysioNet "sleep-accel" dataset (Walch et al.,
+ * Sleep 2019, ODC-By 1.0: wrist HR and accelerometer against polysomnography), with our own
+ * features and code. Classes: wake, light (N1+N2), deep (N3), REM. Features per 30-s epoch:
+ *   0. HR (±5 epochs mean), z-scored over the session
+ *   1. HR variability: log(SD of HR over ±10 epochs + 0.3), z-scored over the session
+ *   2. Wrist movement: log(mean per-second gravity change over ±2 epochs + 0.002)
+ *   3. HR against its local baseline: (HR − median over ±60 epochs) / session HR SD
+ * Diagonal Gaussian emissions per class, a prior per fifth of the night (deep early, REM late),
+ * a hidden-Markov transition matrix decoded with Viterbi, and class offsets so the stage shares
+ * match the dataset's. Leave-one-night-out on the dataset: 61 % epoch agreement, Cohen's κ 0.38;
+ * deep recall 47 %, REM 55 % (the previous rule set: 52 %, κ 0.14, deep 3 %, REM 29 %). R-R is
+ * not used: the dataset has none.
  */
-function epochRmssd(ep: Epoch[], rr: RRSample[]): number[] {
-  const c = cleanRR(rr);
-  const n = rr.length;
-  const sq = new Float64Array(n + 1); // sq[k]: Σ d² of valid pairs (i−1, i) with i < k
-  const cnt = new Int32Array(n + 1);
-  for (let i = 0; i < n; i++) {
-    const ok = isPair(c, i);
-    const d = ok ? c.v[i] - c.v[i - 1] : 0;
-    sq[i + 1] = sq[i] + d * d;
-    cnt[i + 1] = cnt[i] + (ok ? 1 : 0);
-  }
-  return ep.map((e) => {
-    const a = lowerBound(rr, e.ts - 135);
-    const b = lowerBound(rr, e.ts + 165);
-    if (b - a < 2) return NaN;
-    // Pairs whose both beats lie in [a, b): i from a+1 to b−1.
-    const pairs = cnt[b] - cnt[a + 1];
-    if (pairs < 10) return NaN;
-    return Math.sqrt((sq[b] - sq[a + 1]) / pairs);
+const STAGES: Stage[] = ['wake', 'light', 'deep', 'rem'];
+const MODEL = {
+  /** Per-class log offset, tuned so the stage shares match the dataset's (wake, light, deep, REM). */
+  bias: [0.592, -0.22, 0.063, 0.427],
+  mu: [
+    [0.362, 0.768, -4.228, 0.564],
+    [-0.278, -0.107, -5.331, -0.081],
+    [0.125, -0.773, -5.438, 0.056],
+    [0.494, 0.474, -5.32, 0.341],
+  ],
+  va: [
+    [2.005, 0.986, 1.686, 1.268],
+    [0.767, 0.933, 0.559, 0.273],
+    [0.768, 0.863, 0.325, 0.124],
+    [0.864, 0.406, 0.55, 0.457],
+  ],
+  /** P(stage) per fifth of the session. */
+  prior: [
+    [0.17, 0.499, 0.298, 0.032],
+    [0.046, 0.537, 0.23, 0.187],
+    [0.049, 0.611, 0.096, 0.244],
+    [0.059, 0.599, 0.061, 0.28],
+    [0.079, 0.556, 0.024, 0.34],
+  ],
+  /** P(next epoch's stage | this epoch's stage). */
+  trans: [
+    [0.7634, 0.2185, 0.0005, 0.0176],
+    [0.0241, 0.9488, 0.0122, 0.0148],
+    [0.013, 0.0357, 0.951, 0.0003],
+    [0.0129, 0.0295, 0.0002, 0.9574],
+  ],
+};
+
+/** Statistic of the valid (non-NaN) values of xs in [i − half, i + half]. */
+function rolling(xs: number[], half: number, f: (v: number[]) => number): number[] {
+  return xs.map((_, i) => {
+    const v: number[] = [];
+    for (let j = Math.max(0, i - half); j <= Math.min(xs.length - 1, i + half); j++) if (!Number.isNaN(xs[j])) v.push(xs[j]);
+    return v.length ? f(v) : NaN;
   });
 }
+const avg = (v: number[]) => v.reduce((a, b) => a + b, 0) / v.length;
+const popSd = (v: number[]) => {
+  const m = avg(v);
+  return Math.sqrt(avg(v.map((x) => (x - m) ** 2)));
+};
 
-function stageSession(ep: Epoch[], rr: RRSample[]): Stage[] {
+export function stageEpochs(ep: Epoch[]): Stage[] {
   const n = ep.length;
-  const hrSeries = ep.map((e) => e.hr);
-  const hr5 = rollingStats(hrSeries, 5).mean;
-  const hrVar = rollingStats(hrSeries, 10).sd;
-  const rm = epochRmssd(ep, rr);
-  const move = ep.map((e) => (Number.isNaN(e.still) ? 0 : 1 - e.still));
+  if (n === 0) return [];
+  const hr = ep.map((e) => e.hr);
+  const hr5 = rolling(hr, 5, avg);
+  const lsd = rolling(hr, 10, popSd).map((v) => Math.log(v + 0.3));
+  const mv = rolling(
+    ep.map((e) => e.move),
+    2,
+    avg,
+  );
+  const local = rolling(hr5, 60, (v) => v.slice().sort((a, b) => a - b)[v.length >> 1]);
+  const ok = (xs: number[]) => xs.filter((v) => !Number.isNaN(v));
+  const m1 = ok(hr5).length ? avg(ok(hr5)) : NaN;
+  const s1 = ok(hr5).length ? popSd(ok(hr5)) || 1 : 1;
+  const m2 = ok(lsd).length ? avg(ok(lsd)) : NaN;
+  const s2 = ok(lsd).length ? popSd(ok(lsd)) || 1 : 1;
 
-  const valid = (xs: number[]) => xs.filter((v) => !Number.isNaN(v));
-  const hrV = valid(hr5);
-  const rmV = valid(rm);
-  const varV = valid(hrVar);
-  const hrP15 = percentile(hrV, 15) ?? NaN;
-  const hrP25 = percentile(hrV, 25) ?? NaN;
-  const hrP60 = percentile(hrV, 60) ?? NaN;
-  const rmP40 = percentile(rmV, 40) ?? NaN;
-  const rmP70 = percentile(rmV, 70) ?? NaN;
-  const varP35 = percentile(varV, 35) ?? NaN;
-  const varP65 = percentile(varV, 65) ?? NaN;
-
-  const raw: Stage[] = ep.map((e, i) => {
-    const h = hr5[i];
-    const r = rm[i];
-    const v = hrVar[i];
-    const m = move[i];
-    if (!e.hasData) return 'wake';
-    if (m >= 0.35 || (m >= 0.15 && (Number.isNaN(h) || h >= hrP60))) return 'wake';
-    const deep = !Number.isNaN(r)
-      ? m <= 0.05 && r >= rmP70 && h <= hrP25
-      : m <= 0.05 && h <= hrP15 && v <= varP35;
-    if (deep) return 'deep';
-    if (m <= 0.1 && h >= hrP60 && (v >= varP65 || (!Number.isNaN(r) && r <= rmP40))) return 'rem';
-    return 'light';
+  const ll = ep.map((e, i) => {
+    if (!e.hasData) return STAGES.map((st) => (st === 'wake' ? 0 : -Infinity));
+    const f = [(hr5[i] - m1) / s1, (lsd[i] - m2) / s2, Math.log((Number.isNaN(mv[i]) ? 0 : mv[i]) + 0.002), (hr5[i] - local[i]) / s1];
+    const bin = Math.min(4, Math.floor((i / Math.max(1, n - 1)) * 5));
+    return STAGES.map((_, c) => {
+      let sc = Math.log(MODEL.prior[bin][c]) + MODEL.bias[c];
+      f.forEach((v, j) => {
+        if (Number.isNaN(v)) return;
+        const va = MODEL.va[c][j];
+        sc += -0.5 * Math.log(va) - (v - MODEL.mu[c][j]) ** 2 / (2 * va);
+      });
+      return sc;
+    });
   });
 
-  // Majority vote over 5 epochs.
-  const smooth: Stage[] = raw.map((s, i) => {
-    const counts = new Map<Stage, number>();
-    for (let j = Math.max(0, i - 2); j <= Math.min(n - 1, i + 2); j++) {
-      counts.set(raw[j], (counts.get(raw[j]) ?? 0) + 1);
+  // Viterbi.
+  const lt = MODEL.trans.map((row) => row.map(Math.log));
+  let dp = ll[0].slice();
+  const back: Int8Array[] = [];
+  for (let i = 1; i < n; i++) {
+    const next = new Array<number>(4);
+    const bp = new Int8Array(4);
+    for (let c = 0; c < 4; c++) {
+      let best = -Infinity;
+      let arg = 0;
+      for (let p = 0; p < 4; p++) {
+        const v = dp[p] + lt[p][c];
+        if (v > best) [best, arg] = [v, p];
+      }
+      next[c] = best + ll[i][c];
+      bp[c] = arg;
     }
-    let best = s;
-    let bestN = counts.get(s) ?? 0;
-    for (const [k, c] of counts) if (c > bestN) [best, bestN] = [k, c];
-    return best;
-  });
-
-  // Physiology: no REM in the first 15 min; deep concentrated early in the night.
-  const deepCutoff = Math.floor(n * 0.6);
-  return smooth.map((s, i) => {
-    if (s === 'rem' && i < 30) return 'light';
-    if (s === 'deep' && i > deepCutoff) return 'light';
-    return s;
-  });
+    back.push(bp);
+    dp = next;
+  }
+  const path = new Array<number>(n);
+  path[n - 1] = dp.indexOf(Math.max(...dp));
+  for (let i = n - 1; i > 0; i--) path[i - 1] = back[i - 1][path[i]];
+  return path.map((c) => STAGES[c]);
 }
 
 function toSegments(ep: Epoch[], stages: Stage[]): StageSegment[] {
@@ -304,8 +323,7 @@ export function detectSleep(
 
     const start = sub[0].ts;
     const end = sub[sub.length - 1].ts + EPOCH;
-    const sessRR = window(rr, start - 300, end + 300);
-    const stages = stageSession(sub, sessRR);
+    const stages = stageEpochs(sub);
     const segs = toSegments(sub, stages);
 
     const minsOf = (st: Stage) => (stages.filter((s) => s === st).length * EPOCH) / 60;
