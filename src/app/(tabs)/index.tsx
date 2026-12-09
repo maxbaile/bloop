@@ -5,7 +5,7 @@ import { Pressable, useWindowDimensions, View } from 'react-native';
 import { GestureDetector, usePanGesture } from 'react-native-gesture-handler';
 
 import { Ring } from '@/components/ring';
-import { STRESS_COLOR, STRESS_LABEL, StressChart, stressNow } from '@/components/stress';
+import { STRESS_COLOR, STRESS_LABEL, StressChart, stressNow, stressShown } from '@/components/stress';
 import { Body, Label, Num } from '@/components/text';
 import { Card, Empty, Icon, Pill, Screen, Section, StatRow } from '@/components/ui';
 import { useDay } from '@/hooks/use-day';
@@ -349,7 +349,7 @@ function StressCard({
   width: number;
   onPress: () => void;
 }) {
-  const value = stressNow(stress, day);
+  const value = stressShown(stress, day);
   const level = value === null ? null : stressLevel(value);
   const color = level ? STRESS_COLOR[level] : C.text3;
   return (

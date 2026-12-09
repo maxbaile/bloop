@@ -45,6 +45,16 @@ export function dayTitle(key: string): string {
   return `${DAYS_FR[d.getDay()]} ${d.getDate()} ${MONTHS_FR[d.getMonth()].toUpperCase()}`;
 }
 
+/** "MAR. 9 DÉC." whatever the day (dayTitle says "AUJOURD'HUI" for today). */
+export function dayLabel(key: string): string {
+  const d = parseDayKey(key);
+  return `${DAYS_FR[d.getDay()]} ${d.getDate()} ${MONTHS_FR[d.getMonth()].toUpperCase()}`;
+}
+
+const WEEKDAYS_FR = ['dimanche', 'lundi', 'mardi', 'mercredi', 'jeudi', 'vendredi', 'samedi'];
+/** "mardi" */
+export const weekdayName = (key: string) => WEEKDAYS_FR[parseDayKey(key).getDay()];
+
 export const weekdayLetter = (key: string) => DAYS_FR[parseDayKey(key).getDay()][0];
 
 export function clock(ts: number): string {

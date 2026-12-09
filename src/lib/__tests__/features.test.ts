@@ -9,6 +9,7 @@ import { activityMessage, bedtimeFor, bedtimeMessage, morningMessage } from '@/l
 import { setAlarmPayload } from '@/lib/protocol/commands';
 import { anchorLive, anchorRR } from '@/lib/analytics/hrv';
 import { detectSleep } from '@/lib/analytics/sleep';
+import { breakdown, change, curve, summary } from '@/lib/analytics/stress-view';
 import { zoneSeconds } from '@/lib/analytics/strain';
 import { buildFrame } from '@/lib/protocol/framing';
 import { parseFrame } from '@/lib/protocol/parse';
@@ -295,5 +296,40 @@ describe('R-R quality', () => {
       [5, 1, 700],
       [6, 0, 800],
     ]);
+  });
+});
+
+describe('stress monitor view', () => {
+  const t0 = 1_796_000_000 - (1_796_000_000 % 300);
+  const day = (vals: number[]) => ({ series: vals, avg: null, low: 0, medium: 0, high: 0, active: 0 });
+
+  test('breakdown splits sleep from the rest and skips activity / missing buckets', () => {
+    const s = day([0.5, 0.5, 1.5, 2.5, -2, -1, 2.2]);
+    const b = breakdown(s, t0, [{ start: t0, end: t0 + 600 }]);
+    expect(b.sleep).toEqual({ low: 10, medium: 0, high: 0 });
+    expect(b.nonActivity).toEqual({ low: 0, medium: 5, high: 10 });
+    expect(b.total).toEqual({ low: 10, medium: 5, high: 10 });
+    expect(breakdown(s, t0, [], 900).total).toEqual({ low: 10, medium: 5, high: 0 });
+  });
+
+  test('summary: dominant level and longest high period', () => {
+    const s = day([0.2, 2.1, 2.4, 0.3, 2.5, 2.6, 2.9, 0.1, 0.1, 0.1]);
+    const r = summary(s, t0)!;
+    expect(r.level).toBe('low');
+    expect(r.pct).toBe(50);
+    expect(r.longestHigh).toEqual({ start: t0 + 4 * 300, minutes: 15 });
+  });
+
+  test('curve spans two days and leaves gaps empty', () => {
+    const y = day(Array(288).fill(1));
+    y.series[287] = -1;
+    const pts = curve([{ start: t0 - 86400, stress: y }, { start: t0, stress: day([2, 2]) }], t0 - 600, t0 + 600);
+    expect(pts.map((p) => p.v)).toEqual([1, null, 2, 2]);
+  });
+
+  test('change vs typical', () => {
+    expect(change(107, 100)).toBe(7);
+    expect(change(0, 60)).toBe(-100);
+    expect(change(30, 0)).toBeNull();
   });
 });
