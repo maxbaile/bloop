@@ -66,6 +66,8 @@ class StrapClient {
   private idleTimer: ReturnType<typeof setTimeout> | null = null;
   private liveFlushTimer: ReturnType<typeof setInterval> | null = null;
   private writeChain: Promise<unknown> = Promise.resolve();
+  /** Bumped on every disconnect: a command queued in one connection never reaches the next. */
+  private generation = 0;
 
   private hrWindow: { t: number; v: number }[] = [];
   /** Last live beats (HR-anchored, `gap` where one was dropped); emptied on every disconnect. */
@@ -358,15 +360,15 @@ class StrapClient {
     if (this.handshakeDone) return;
     this.handshakeDone = true;
 
-    this.send(Cmd.GET_HELLO_HARVARD);
+    this.send(Cmd.GET_HELLO_HARVARD).catch(() => undefined);
     // Read the strap clock BEFORE setting it: a reset RTC (dead battery) dates its stored records
     // in 1970, and the difference is what lets us re-date them. Firmware 41.x ignores an empty
     // GET_CLOCK and only answers the [0] form (verified on a real strap).
-    this.send(Cmd.GET_CLOCK, [0x00]);
-    this.send(Cmd.SET_CLOCK, setClockPayload());
-    this.send(Cmd.SEND_R10_R11_REALTIME, [0x00]); // stop the ~2/s type-43 raw flood
-    this.send(Cmd.REPORT_VERSION_INFO);
-    this.send(Cmd.GET_DATA_RANGE);
+    this.send(Cmd.GET_CLOCK, [0x00]).catch(() => undefined);
+    this.send(Cmd.SET_CLOCK, setClockPayload()).catch(() => undefined);
+    this.send(Cmd.SEND_R10_R11_REALTIME, [0x00]).catch(() => undefined); // stop the ~2/s type-43 raw flood
+    this.send(Cmd.REPORT_VERSION_INFO).catch(() => undefined);
+    this.send(Cmd.GET_DATA_RANGE).catch(() => undefined);
     this.later(1500, () => this.requestSync('connect'));
     // Live R-R once the first offload is done (setRealtime defers while it runs).
     this.wantRealtime = RNAppState.currentState === 'active';
@@ -415,6 +417,7 @@ class StrapClient {
   }
 
   private reset() {
+    this.generation++;
     this.bonded = false;
     this.handshakeDone = false;
     this.realtimeOn = null;
@@ -666,7 +669,7 @@ class StrapClient {
       WhoopBle?.disconnect(); // onDisconnected → auto-reconnect
       return;
     }
-    if (!this.backfill.active) this.send(Cmd.GET_BATTERY_LEVEL, []);
+    if (!this.backfill.active) this.send(Cmd.GET_BATTERY_LEVEL, []).catch(() => undefined);
     sampleDevices();
   }
 
@@ -688,7 +691,11 @@ class StrapClient {
   private send(cmd: CmdCode, payload: number[] = [0x00], withResponse = false): Promise<void> {
     const ble = WhoopBle;
     if (!ble) return Promise.reject(new Error('BLE unavailable'));
+    const gen = this.generation;
     const run = async () => {
+      // Queued before a disconnect: a handshake step or history ACK from the old session must not
+      // reach the new one (an ACK for records not yet stored would let the strap delete them).
+      if (gen !== this.generation) throw new Error(`${cmdName(cmd)} abandonné : connexion changée`);
       this.seq = (this.seq + 1) & 0xff;
       const frame = commandFrame(cmd, this.seq, payload);
       if (cmd !== Cmd.GET_BATTERY_LEVEL && cmd !== Cmd.HISTORICAL_DATA_RESULT) log(`→ ${cmdName(cmd)}`);
@@ -697,6 +704,7 @@ class StrapClient {
       // commands that arrive back to back (a real strap answered only 1 of 6 handshake commands
       // sent in the same millisecond), so pace them like the validated Mac capture (0.3 s).
       if (!withResponse) await this.wait(COMMAND_GAP_MS);
+      if (gen !== this.generation) throw new Error(`${cmdName(cmd)} : connexion changée pendant l'envoi`);
     };
     const p = this.writeChain.then(run, run);
     this.writeChain = p.catch(() => undefined);
