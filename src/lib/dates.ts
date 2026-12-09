@@ -45,6 +45,16 @@ export function dayTitle(key: string): string {
   return `${DAYS_FR[d.getDay()]} ${d.getDate()} ${MONTHS_FR[d.getMonth()].toUpperCase()}`;
 }
 
+/** "MAR. 9 DÉC." whatever the day (dayTitle says "AUJOURD'HUI" for today). */
+export function dayLabel(key: string): string {
+  const d = parseDayKey(key);
+  return `${DAYS_FR[d.getDay()]} ${d.getDate()} ${MONTHS_FR[d.getMonth()].toUpperCase()}`;
+}
+
+const WEEKDAYS_FR = ['dimanche', 'lundi', 'mardi', 'mercredi', 'jeudi', 'vendredi', 'samedi'];
+/** "mardi" */
+export const weekdayName = (key: string) => WEEKDAYS_FR[parseDayKey(key).getDay()];
+
 export const weekdayLetter = (key: string) => DAYS_FR[parseDayKey(key).getDay()][0];
 
 export function clock(ts: number): string {
@@ -71,4 +81,10 @@ export function ago(ts: number, now = Date.now() / 1000): string {
   if (s < 3600) return `il y a ${Math.floor(s / 60)} min`;
   if (s < 86400) return `il y a ${Math.floor(s / 3600)} h`;
   return `il y a ${Math.floor(s / 86400)} j`;
+}
+
+/** "Mer. 9" (sep " ") or "Mer.\n9" for chart axes. */
+export function shortDay(key: string, sep = ' '): string {
+  const w = weekdayName(key);
+  return `${w.charAt(0).toUpperCase()}${w.slice(1, 3)}.${sep}${parseDayKey(key).getDate()}`;
 }

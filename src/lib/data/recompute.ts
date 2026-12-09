@@ -24,6 +24,7 @@ const toHistory = (d: DayMetrics): DayHistory => ({
   strain: d.strain,
   sleepNeed: d.sleepNeed,
   sleepMinutes: d.sleepMinutes,
+  awakeRestHr: d.awakeRestHr ?? null,
 });
 
 export async function recomputeDays(

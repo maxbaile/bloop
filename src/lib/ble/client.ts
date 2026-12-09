@@ -558,6 +558,7 @@ class StrapClient {
     for (const ms of rr) this.liveRr.push({ ts, ms });
     setState({
       hr: Math.round(median(this.hrWindow.map((s) => s.v))!),
+      hrAt: now,
       liveHrv: this.rrWindow.length >= 30 ? Math.round(hrvRmssd(this.rrWindow) ?? 0) || null : null,
       worn: true,
     });

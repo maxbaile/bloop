@@ -3,13 +3,21 @@ import { describe, expect, test } from 'bun:test';
 
 import { DEFAULT_ALARM, goodMomentToWake, nextWake, wakeToArm } from '@/lib/alarm';
 import { journalImpacts, type JournalAnswer } from '@/lib/analytics/journal';
-import { ACTIVITY, NO_DATA, stressDay, stressLevel, stressValue } from '@/lib/analytics/stress';
-import type { HRSample } from '@/lib/analytics/types';
+import { ACTIVITY, awakeRestingHr, NO_DATA, stressDay, stressLevel, stressValue } from '@/lib/analytics/stress';
+import { DEFAULT_PROFILE, type HRSample, type SleepSession } from '@/lib/analytics/types';
 import { activityMessage, bedtimeFor, bedtimeMessage, morningMessage } from '@/lib/notifications/messages';
 import { setAlarmPayload } from '@/lib/protocol/commands';
 import { anchorLive, anchorRR } from '@/lib/analytics/hrv';
 import { detectSleep } from '@/lib/analytics/sleep';
-import { zoneSeconds } from '@/lib/analytics/strain';
+import { breakdown, change, curve, summary } from '@/lib/analytics/stress-view';
+import { strainBand, strainInsight } from '@/lib/analytics/strain-view';
+import { consistency, eveningMinutes, highStressShare, levelOf, sleepInsight, THRESHOLDS, typicalRange, wakeSpans } from '@/lib/analytics/sleep-view';
+import { plausibleSleeps, sleepNeedParts } from '@/lib/analytics/engine';
+import { detectWorkouts } from '@/lib/analytics/workouts';
+import { clockOf, lastStress, outlook, tonight, usualWake } from '@/lib/analytics/home-view';
+import { breakdownCounts, periodAverage, periodRange, rangeLabel, trendPoints } from '@/lib/analytics/trend-view';
+import { deviation, recoveryInsight } from '@/lib/analytics/recovery-view';
+import { calories, zoneSeconds } from '@/lib/analytics/strain';
 import { buildFrame } from '@/lib/protocol/framing';
 import { parseFrame } from '@/lib/protocol/parse';
 import { withSeq } from '@/lib/db/seq';
@@ -318,5 +326,264 @@ describe('R-R quality', () => {
       [5, 1, 700],
       [6, 0, 800],
     ]);
+  });
+});
+
+describe('stress monitor view', () => {
+  const t0 = 1_796_000_000 - (1_796_000_000 % 300);
+  const day = (vals: number[]) => ({ series: vals, avg: null, low: 0, medium: 0, high: 0, active: 0 });
+
+  test('breakdown splits sleep from the rest and skips activity / missing buckets', () => {
+    const s = day([0.5, 0.5, 1.5, 2.5, -2, -1, 2.2]);
+    const b = breakdown(s, t0, [{ start: t0, end: t0 + 600 }]);
+    expect(b.sleep).toEqual({ low: 10, medium: 0, high: 0 });
+    expect(b.nonActivity).toEqual({ low: 0, medium: 5, high: 10 });
+    expect(b.total).toEqual({ low: 10, medium: 5, high: 10 });
+    expect(breakdown(s, t0, [], 900).total).toEqual({ low: 10, medium: 5, high: 0 });
+  });
+
+  test('summary: dominant level and longest high period', () => {
+    const s = day([0.2, 2.1, 2.4, 0.3, 2.5, 2.6, 2.9, 0.1, 0.1, 0.1]);
+    const r = summary(s, t0)!;
+    expect(r.level).toBe('low');
+    expect(r.pct).toBe(50);
+    expect(r.longestHigh).toEqual({ start: t0 + 4 * 300, minutes: 15 });
+  });
+
+  test('curve spans two days and leaves gaps empty', () => {
+    const y = day(Array(288).fill(1));
+    y.series[287] = -1;
+    const pts = curve([{ start: t0 - 86400, stress: y }, { start: t0, stress: day([2, 2]) }], t0 - 600, t0 + 600);
+    expect(pts.map((p) => p.v)).toEqual([1, null, 2, 2]);
+  });
+
+  test('change vs typical', () => {
+    expect(change(107, 100)).toBe(7);
+    expect(change(0, 60)).toBe(-100);
+    expect(change(30, 0)).toBeNull();
+  });
+});
+
+describe('strain view', () => {
+  test('bands and insight', () => {
+    expect(strainBand(14.2).name).toBe('intense');
+    expect(strainBand(13.95).name).toBe('modéré');
+    expect(strainBand(21).name).toBe('maximal');
+    expect(strainInsight(14.2, null)).toBe(
+      'Un effort compris entre 14,0 et 17,9 est considéré comme intense. Ton système cardiovasculaire a travaillé dur.',
+    );
+    expect(strainInsight(8, [10, 14])).toContain('en dessous de ton objectif du jour (10,0 à 14,0)');
+  });
+});
+
+describe('sleep and recovery views', () => {
+  test('levels and regularity', () => {
+    expect(levelOf(74, THRESHOLDS.hours)).toBe('ok');
+    expect(levelOf(0, THRESHOLDS.highStress, true)).toBe('optimal');
+    const at = (d: number, h: number, m = 0) => new Date(2026, 11, d, h, m).getTime() / 1000;
+    const same = [8, 9, 10, 11].map((d) => ({ start: at(d - 1, 23), end: at(d, 7) }));
+    expect(consistency(same)).toBe(100);
+    // 23:00 and 00:30 bedtimes are 90 min apart, not 22.5 h.
+    const shifted = [{ start: at(7, 23), end: at(8, 7) }, { start: at(9, 0, 30), end: at(9, 7) }];
+    expect(consistency(shifted)).toBe(Math.round(100 - 0.9 * (Math.sqrt(4050) / 2)));
+  });
+
+  test('high stress share in the night', () => {
+    const series = [0.5, 2.5, -1, 1, 2.2, 0];
+    expect(highStressShare([{ start: 0, series }], { start: 300, end: 1500 })).toBe(67);
+    expect(highStressShare([{ start: 0, series }], { start: 2000, end: 3000 })).toBe(null);
+  });
+
+  test('insights', () => {
+    expect(
+      sleepInsight('ok', [
+        { level: 'ok', better: 'plus d’heures de sommeil' },
+        { level: 'low', better: 'une meilleure régularité du sommeil' },
+      ]),
+    ).toBe(
+      "Ta performance sommeil est suffisante, mais peut encore s'améliorer : une meilleure régularité du sommeil pourrait t'aider à atteindre un sommeil optimal.",
+    );
+    expect(
+      recoveryInsight(
+        [
+          { name: 'ta VFC', dev: deviation(124, 100, 5) },
+          { name: 'ta FCR', dev: deviation(49, 49, 1) },
+          { name: 'ta fréquence respiratoire', dev: 'usual' },
+          { name: 'ta performance sommeil', dev: null },
+        ],
+        'green',
+      ),
+    ).toBe(
+      'Ta VFC est élevée tandis que ta FCR et ta fréquence respiratoire sont dans leurs plages habituelles, il en résulte une récupération plus élevée.',
+    );
+    expect(
+      recoveryInsight(
+        [
+          { name: 'ta VFC', dev: 'usual' },
+          { name: 'ta fréquence respiratoire', dev: 'low' },
+          { name: 'ta performance sommeil', dev: 'low' },
+        ],
+        'yellow',
+      ),
+    ).toBe(
+      'Ta fréquence respiratoire et ta performance sommeil sont basses tandis que ta VFC est dans sa plage habituelle, il en résulte une récupération moyenne.',
+    );
+  });
+});
+
+describe('sleep details', () => {
+  test('need by source', () => {
+    const profile = { sleepNeedHours: 7.5 } as Parameters<typeof sleepNeedParts>[0];
+    expect(sleepNeedParts(profile, { strain: 14, sleepNeed: 480, sleepMinutes: 380 })).toEqual({ base: 450, strain: 20, debt: 30 });
+    expect(sleepNeedParts(profile, undefined)).toEqual({ base: 450, strain: 0, debt: 0 });
+  });
+
+  test('usual range, asleep / awake spans, evening clock', () => {
+    expect(typicalRange([1, 2])).toBe(null);
+    expect(typicalRange([10, 20, 30, 40, 50])).toEqual([20, 40]);
+    const spans = wakeSpans([
+      { stage: 'light', start: 0, end: 60 },
+      { stage: 'deep', start: 60, end: 120 },
+      { stage: 'wake', start: 120, end: 150 },
+      { stage: 'rem', start: 150, end: 200 },
+    ]);
+    expect(spans).toEqual([
+      { awake: false, start: 0, end: 120 },
+      { awake: true, start: 120, end: 150 },
+      { awake: false, start: 150, end: 200 },
+    ]);
+    const at = (h: number, m = 0) => new Date(2026, 11, 9, h, m).getTime() / 1000;
+    expect(eveningMinutes(at(23))).toBe(300);
+    expect(eveningMinutes(at(7))).toBe(780);
+  });
+});
+
+describe('trend view', () => {
+  test('pages, points, averages, breakdown', () => {
+    expect(periodRange('2026-12-09', 'W', 0)).toEqual({ from: '2026-12-03', to: '2026-12-09' });
+    expect(periodRange('2026-12-09', 'M', 1)).toEqual({ from: '2026-10-11', to: '2026-11-09' });
+    const r = periodRange('2026-12-09', '6M', 0);
+    expect(r.from).toBe('2026-06-11');
+
+    const values = new Map([
+      ['2026-12-03', 40],
+      ['2026-12-04', 80],
+      ['2026-12-09', 90],
+    ]);
+    const week = periodRange('2026-12-09', 'W', 0);
+    const pts = trendPoints(values, week, 'W');
+    expect(pts).toHaveLength(7);
+    expect(pts[0].value).toBe(40);
+    expect(pts[2].value).toBe(null);
+    expect(periodAverage(values, week)).toBe(70);
+    expect(breakdownCounts(values, week, (v) => (v >= 67 ? 'green' : 'yellow'))).toEqual({ yellow: 1, green: 2 });
+
+    const weeks = trendPoints(values, r, '6M');
+    expect(weeks).toHaveLength(26);
+    expect(weeks[25]).toEqual({ from: '2026-12-03', to: '2026-12-09', value: 70 });
+    expect(rangeLabel({ from: '2026-08-31', to: '2026-09-29' })).toBe('31 août – 29 sept. 2026');
+  });
+});
+
+describe('home view', () => {
+  const profile = { sleepNeedHours: 7.5 } as Parameters<typeof tonight>[0];
+
+  test('tonight: need counted back from the wake time, stretched by efficiency', () => {
+    const t = tonight(profile, { strain: 14, sleepNeed: 480, sleepMinutes: 480 }, 7 * 60, 0.9, 15 * 60);
+    expect(t.need).toBe(470); // 450 base + 20 strain, no debt
+    expect(clockOf(t.bedtime)).toBe('22:18'); // 7:00 − 470 / 0.9 min
+    expect(t.now).toBe(false);
+    expect(tonight(profile, null, 7 * 60, 0.9, 23 * 60).now).toBe(true);
+    expect(tonight(profile, null, 7 * 60, 0.9, 6 * 60).now).toBe(true);
+    expect(tonight(profile, null, 7 * 60, 0.9, 8 * 60).now).toBe(false);
+  });
+
+  test('usual wake, last stress, outlook', () => {
+    const at = (h: number, m = 0) => new Date(2026, 11, 9, h, m).getTime() / 1000;
+    expect(usualWake([at(6), at(7)])).toBe(null);
+    expect(usualWake([at(6), at(7), at(6, 30)])).toBe(390);
+    const stress = { series: [0.5, 1.2, -1, -1], avg: 0.8, low: 0, medium: 0, high: 0, active: 0 };
+    expect(lastStress(stress, 1000)).toEqual({ value: 1.2, ts: 1300 });
+    expect(lastStress(null, 0)).toBe(null);
+    const text = outlook({ recovery: 80, strain: 9, evening: true, tonight: null });
+    expect(text).toContain('Recovery de 80 %');
+    expect(text).toContain('sous ton objectif (14,0 à 18,0)');
+  });
+});
+
+describe('activity and nap detection', () => {
+  const hr = Array.from({ length: 30 * 60 }, (_, i) => ({ ts: i, bpm: 125 }));
+  const still = hr.map((h) => ({ ts: h.ts, x: 0, y: 0, z: 1 }));
+  const swinging = hr.map((h) => ({ ts: h.ts, x: h.ts % 2 ? 0.3 : -0.3, y: 0, z: 0.9 }));
+  test('high HR with a still wrist (driving) is not an activity', () => {
+    expect(detectWorkouts(hr, 55, 187, DEFAULT_PROFILE, still)).toEqual([]);
+  });
+  test('high HR with a moving wrist for 30 min is one activity', () => {
+    const w = detectWorkouts(hr, 55, 187, DEFAULT_PROFILE, swinging);
+    expect(w.length).toBe(1);
+    expect(w[0].end - w[0].start).toBe(30 * 60);
+  });
+  test('under 15 min of effort is not an activity', () => {
+    expect(detectWorkouts(hr.slice(0, 12 * 60), 55, 187, DEFAULT_PROFILE, swinging)).toEqual([]);
+  });
+  test('a nap at an awake heart rate is dropped, a real one kept', () => {
+    const s = (restingHr: number, isNap: boolean) => ({ start: restingHr, end: 0, isNap, restingHr }) as unknown as SleepSession;
+    const kept = plausibleSleeps([s(53, false), s(90, true), s(75, true), s(62, true)], 53);
+    expect(kept.map((x) => x.restingHr)).toEqual([53, 62]);
+    expect(plausibleSleeps([s(90, true)], null).length).toBe(1);
+  });
+});
+
+describe('awake stress reference and calories', () => {
+  test('stress 0 is the awake resting HR: a calm evening at 90 bpm is not "high"', () => {
+    // Sleeping floor 53, still and awake at ~88–92 most of the evening.
+    const from = 0;
+    const hr = Array.from({ length: 3 * 3600 }, (_, i) => ({ ts: i, bpm: 88 + (i % 5) }));
+    const still = hr.map((h) => ({ ts: h.ts, x: 0, y: 0, z: 1 }));
+    const ref = awakeRestingHr(hr, still, from, 3 * 3600, [], 53 + 0.5 * (191 - 53));
+    expect(ref).toBe(90); // every 5-min mean of 88–92
+    const day = stressDay({ from, to: 3 * 3600, hr, rr: [], gravity: still, restingHr: 53, stressRef: ref!, baselineHrv: null, maxHr: 191 });
+    expect(day.high).toBe(0);
+    const old = stressDay({ from, to: 3 * 3600, hr, rr: [], gravity: still, restingHr: 53, baselineHrv: null, maxHr: 191 });
+    expect(old.high).toBeGreaterThan(0);
+  });
+  test('a high HR with a still wrist is billed at rest, not as exercise', () => {
+    const hr = Array.from({ length: 3600 }, (_, i) => ({ ts: i, bpm: 115 }));
+    const moving = calories(hr, DEFAULT_PROFILE, 53, 191, 3600);
+    const still = calories(hr, DEFAULT_PROFILE, 53, 191, 3600, () => false);
+    expect(still).toBeLessThan(moving / 2);
+  });
+});
+
+describe('activity HR must follow movement', () => {
+  const day = 1_700_000_000 - (1_700_000_000 % 86400);
+  const build = (stillHr: number) => {
+    const hr: HRSample[] = [];
+    const gravity: { ts: number; x: number; y: number; z: number }[] = [];
+    for (let t = day; t < day + 3 * 3600; t++) {
+      const m = Math.floor((t - day) / 60);
+      const inBout = m >= 60 && m < 85;
+      const still = !inBout || m % 6 === 5; // a still minute every 6 inside the bout
+      hr.push({ ts: t, bpm: !inBout ? 70 : still ? stillHr : 125 });
+      gravity.push({ ts: t, x: still ? 0 : (t % 2) * 0.4, y: 0, z: 1 });
+    }
+    return detectWorkouts(hr, 53, 191, DEFAULT_PROFILE, gravity);
+  };
+  test('a drive: HR stays up while the wrist is still → no activity', () => {
+    expect(build(122)).toHaveLength(0);
+  });
+  test('an effort: HR drops in the pauses → kept', () => {
+    expect(build(108)).toHaveLength(1);
+  });
+});
+
+describe('stress buckets while fidgeting', () => {
+  test('small couch movements are scored as stress, not blanked as activity', () => {
+    const hr = Array.from({ length: 3600 }, (_, i) => ({ ts: i, bpm: 80 }));
+    // Mean per-second change ≈ 0.08 g: above the workout motion bar, below real activity.
+    const g = hr.map((h) => ({ ts: h.ts, x: (h.ts % 2) * 0.08, y: 0, z: 1 }));
+    const day = stressDay({ from: 0, to: 3600, hr, rr: [], gravity: g, restingHr: 53, stressRef: 76, baselineHrv: null, maxHr: 191 });
+    expect(day.active).toBe(0);
+    expect(day.low).toBe(60);
   });
 });
