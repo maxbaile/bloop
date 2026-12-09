@@ -95,6 +95,8 @@ describe('parse', () => {
     const g = new DataView(new ArrayBuffer(4));
     g.setFloat32(0, 0.98, true);
     for (let i = 0; i < 4; i++) inner[48 - 4 + i] = g.getUint8(i);
+    g.setFloat32(0, 1.3, true);
+    for (let i = 0; i < 4; i++) inner[64 - 4 + i] = g.getUint8(i);
     const p = parseFrame(buildFrame(inner));
     expect(p?.kind).toBe('historical');
     if (p?.kind !== 'historical') return;
@@ -102,6 +104,8 @@ describe('parse', () => {
     expect(p.hr).toBe(58);
     expect(p.rr).toEqual([1040, 1024]);
     expect(p.gravity?.[2]).toBeCloseTo(0.98, 5);
+    expect(p.gravity2?.[2]).toBeCloseTo(1.3, 5);
+    expect(toBatch([p]).gravity2?.[0]).toMatchObject({ ts: 1_765_000_000, x: 0, y: 0 });
   });
 
   test('standard 0x2A37 HR with RR', () => {
