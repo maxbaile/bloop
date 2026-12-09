@@ -73,8 +73,8 @@ export function ScoreRing({
         style={{ position: "absolute", inset: 0, alignItems: "center", justifyContent: "center", paddingHorizontal: r * 0.45 }}
       >
         <Text style={{ color: C.text2, fontSize: 17, fontWeight: "300", letterSpacing: 3 }}>BLOOP</Text>
-        <Text style={{ color: progress !== null ? C.text : C.text3, marginTop: -4 }}>
-          <Text style={{ fontSize: 70, fontWeight: "800", letterSpacing: -1, fontVariant: ["tabular-nums"] }}>{value}</Text>
+        <Text numberOfLines={1} style={{ color: progress !== null ? C.text : C.text3, marginTop: -4 }}>
+          <Text style={{ fontSize: String(value).length > 2 && unit ? 60 : 70, fontWeight: "800", letterSpacing: -1, fontVariant: ["tabular-nums"] }}>{value}</Text>
           {unit && progress !== null ? <Text style={{ fontSize: 40, fontWeight: "700" }}>{unit}</Text> : null}
         </Text>
         <Text
