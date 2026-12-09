@@ -10,6 +10,7 @@ import { setAlarmPayload } from '@/lib/protocol/commands';
 import { anchorLive, anchorRR } from '@/lib/analytics/hrv';
 import { detectSleep } from '@/lib/analytics/sleep';
 import { breakdown, change, curve, summary } from '@/lib/analytics/stress-view';
+import { strainBand, strainInsight } from '@/lib/analytics/strain-view';
 import { zoneSeconds } from '@/lib/analytics/strain';
 import { buildFrame } from '@/lib/protocol/framing';
 import { parseFrame } from '@/lib/protocol/parse';
@@ -331,5 +332,17 @@ describe('stress monitor view', () => {
     expect(change(107, 100)).toBe(7);
     expect(change(0, 60)).toBe(-100);
     expect(change(30, 0)).toBeNull();
+  });
+});
+
+describe('strain view', () => {
+  test('bands and insight', () => {
+    expect(strainBand(14.2).name).toBe('intense');
+    expect(strainBand(13.95).name).toBe('modéré');
+    expect(strainBand(21).name).toBe('maximal');
+    expect(strainInsight(14.2, null)).toBe(
+      'Un effort compris entre 14,0 et 17,9 est considéré comme intense. Ton système cardiovasculaire a travaillé dur.',
+    );
+    expect(strainInsight(8, [10, 14])).toContain('en dessous de ton objectif du jour (10,0 à 14,0)');
   });
 });

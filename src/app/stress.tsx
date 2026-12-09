@@ -1,4 +1,3 @@
-import { LinearGradient } from "expo-linear-gradient";
 import { router, Stack, useLocalSearchParams } from "expo-router";
 import type { SFSymbol } from "expo-symbols";
 import { Alert, Pressable, Text, useWindowDimensions, View } from "react-native";
@@ -6,6 +5,7 @@ import { Alert, Pressable, Text, useWindowDimensions, View } from "react-native"
 import { STRESS_COLOR, STRESS_LABEL } from "@/components/stress";
 import { StressDayChart } from "@/components/stress-chart";
 import { StressoMeter } from "@/components/stressometer";
+import { caps, CHIP, DetailHeader, Insight, Panel, PanelTitle } from "@/components/panel";
 import { Icon, Screen } from "@/components/ui";
 import { useLiveStress } from "@/hooks/use-live-stress";
 import { useStressView } from "@/hooks/use-stress-view";
@@ -15,8 +15,6 @@ import { addDays, clock, dayLabel, dayTitle, hhmm, todayKey } from "@/lib/dates"
 import { C, S } from "@/theme";
 
 const LEVELS: StressLevel[] = ["low", "medium", "high"];
-const CARD = "#171C20";
-const CHIP = "#262C31";
 
 const CARDS = [
   {
@@ -73,13 +71,7 @@ export default function Stress() {
       <Stack.Screen options={{ headerShown: false }} />
 
       <View style={{ gap: S.md }}>
-        <View style={{ flexDirection: "row", alignItems: "center", height: 32 }}>
-          <Pressable onPress={() => router.back()} hitSlop={14} style={{ width: 40 }} accessibilityLabel="Fermer">
-            <Icon name="xmark" size={18} color={C.text} />
-          </Pressable>
-          <Text style={[caps(12), { flex: 1, textAlign: "center", color: C.text }]}>Moniteur de stress</Text>
-          <View style={{ width: 40 }} />
-        </View>
+        <DetailHeader title="Moniteur de stress" close />
         <View style={{ flexDirection: "row", justifyContent: "center", alignItems: "center", gap: S.lg }}>
           <Pressable onPress={() => go(-1)} hitSlop={14} accessibilityLabel="Jour précédent">
             <Icon name="chevron.left" size={13} color={C.text} />
@@ -141,11 +133,6 @@ export default function Stress() {
   );
 }
 
-/** Small spaced capitals, WHOOP's label style. */
-function caps(size: number) {
-  return { fontSize: size, fontWeight: "700" as const, letterSpacing: size * 0.12, textTransform: "uppercase" as const };
-}
-
 const duration = (min: number) =>
   min >= 60 ? `${Math.floor(min / 60)} h ${String(Math.round(min % 60)).padStart(2, "0")}` : `${Math.round(min)} minutes`;
 
@@ -154,20 +141,7 @@ function SummaryCard({ summary, isToday }: { summary: Summary; isToday: boolean 
   const high = summary.longestHigh
     ? ` Ta plus longue période de stress élevé a commencé à ${clock(summary.longestHigh.start)} et a duré ${duration(summary.longestHigh.minutes)}.`
     : ` Aucune période de stress élevé ${isToday ? "aujourd'hui" : "ce jour-là"}.`;
-  return (
-    <LinearGradient
-      colors={["#3C5BFF", "#7A5CFF", "#5FB4D9"]}
-      start={{ x: 0, y: 0 }}
-      end={{ x: 1, y: 1 }}
-      style={{ borderRadius: 12, padding: 1 }}
-    >
-      <View style={{ backgroundColor: "#0B0F12", borderRadius: 11, padding: S.lg }}>
-        <Text style={{ color: C.text, fontSize: 14, lineHeight: 20 }}>
-          {`Tu as passé ${summary.pct} % de ton temps en stress ${zone}.${high}`}
-        </Text>
-      </View>
-    </LinearGradient>
-  );
+  return <Insight>{`Tu as passé ${summary.pct} % de ton temps en stress ${zone}.${high}`}</Insight>;
 }
 
 function BreakdownCard({
@@ -188,11 +162,8 @@ function BreakdownCard({
   usual: LevelMinutes | null;
 }) {
   return (
-    <View style={{ backgroundColor: CARD, borderRadius: 6, padding: S.lg, gap: S.md }}>
-      <View style={{ flexDirection: "row", alignItems: "center", gap: S.sm }}>
-        <Icon name={icon} size={14} color={C.text2} />
-        <Text style={[caps(11), { color: C.text }]}>{title}</Text>
-      </View>
+    <Panel>
+      <PanelTitle icon={icon}>{title}</PanelTitle>
       <Text style={[caps(10), { color: C.text }]}>
         {`${heading} stress`}
         {vs ? <Text style={{ color: C.text3 }}>{` vs. ${vs}`}</Text> : null}
@@ -228,7 +199,7 @@ function BreakdownCard({
       </View>
 
       <Text style={{ color: C.text2, fontSize: 13, lineHeight: 18 }}>{text}</Text>
-    </View>
+    </Panel>
   );
 }
 

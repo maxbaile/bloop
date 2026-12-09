@@ -17,7 +17,7 @@ export const C = {
   green: '#1FE07C',
   yellow: '#FFD23F',
   red: '#FF3B4E',
-  strain: '#1F8FFF',
+  strain: '#0093E7',
   sleep: '#8FB0CE',
   deep: '#6E5BFF',
   rem: '#C25BFF',
