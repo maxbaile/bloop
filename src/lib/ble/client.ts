@@ -21,6 +21,7 @@ import { clock as clockText, dayKeyOfTs } from '@/lib/dates';
 import { insertStreams, kvGet, kvSet, openDb } from '@/lib/db/database';
 import { recompute, saveSetting } from '@/lib/data/repo';
 import { countLiveRr, countNotification, recordConnect, recordSync, sampleDevices } from '@/lib/diagnostics';
+import { noteHrStored } from '@/lib/health';
 import { onStrapConnected, onStrapDisconnected } from '@/lib/notifications';
 import { fromBase64, toBase64 } from '@/lib/protocol/bytes';
 import {
@@ -86,10 +87,16 @@ class StrapClient {
   private smartWokeFor = 0;
 
   private backfill = new Backfiller({
-    persist: async (batch) => insertStreams(await openDb('bloop.db'), batch),
+    persist: async (batch) => {
+      const db = await openDb('bloop.db');
+      await insertStreams(db, batch);
+      // Before the ack: if the app dies right after, the export still knows to go back.
+      if (batch.hr?.length) await noteHrStored(db, batch.hr.reduce((m, s) => Math.min(m, s.ts), Infinity));
+    },
     ack: (endData) => this.send(Cmd.HISTORICAL_DATA_RESULT, [0x01, ...endData], true),
   });
-  private drain: Parsed[] = [];
+  /** Offload frames to ingest in order; 'lost' = data dropped at that point (corrupt frame). */
+  private drain: (Parsed | 'lost')[] = [];
   private draining = false;
 
   /**
@@ -437,10 +444,15 @@ class StrapClient {
     }
     // One reassembler PER CHANNEL: the strap interleaves command responses (0003), live events
     // (0004) and the offload stream (0005); a shared buffer splices them mid-frame and both fail CRC.
-    for (const frame of this.reassemblerFor(channel).feed(bytes)) {
-      const p = parseFrame(frame);
-      if (!p) {
-        if (channel === 'data' && this.backfill.active) this.backfill.markCorrupt();
+    for (const frame of this.reassemblerFor(channel).feedMarked(bytes)) {
+      const p = frame && parseFrame(frame);
+      if (!frame || !p) {
+        // Queued, not applied now: the corruption belongs to the chunk being received, which may
+        // still sit behind a queued START/END in the drain.
+        if (channel === 'data' && this.backfill.active) {
+          this.drain.push('lost');
+          this.pump();
+        }
         continue;
       }
       this.route(p, channel);
@@ -594,6 +606,10 @@ class StrapClient {
     try {
       while (this.drain.length) {
         const p = this.drain.shift()!;
+        if (p === 'lost') {
+          this.backfill.markCorrupt();
+          continue;
+        }
         let done = false;
         try {
           done = await this.backfill.ingest(p);

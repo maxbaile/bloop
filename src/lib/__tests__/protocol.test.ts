@@ -50,6 +50,14 @@ describe('framing', () => {
     expect(out.every((f) => verifyFrame(f).ok)).toBe(true);
   });
 
+  test('reports damaged header bytes in order (a history chunk must not be acked)', () => {
+    const a = fromHex(REALTIME);
+    const bad = fromHex(REALTIME);
+    bad[3] ^= 0xff; // header CRC8
+    const out = new Reassembler().feedMarked(new Uint8Array([...a, ...bad, ...a]));
+    expect(out.map((f) => (f === null ? 'lost' : 'frame'))).toEqual(['frame', 'lost', 'frame']);
+  });
+
   test('base64 round trip', () => {
     const bytes = Uint8Array.from({ length: 257 }, (_, i) => (i * 37) & 0xff);
     for (const n of [0, 1, 2, 3, 100, 257]) {

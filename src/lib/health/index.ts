@@ -6,7 +6,7 @@
 import { BloopHealth, type HealthQuantity } from '@modules/bloop-health';
 
 import { addDays, dayBounds, todayKey } from '@/lib/dates';
-import { hrRange, kvGet, kvSet, loadDays, loadSleeps, loadWorkouts, openDb } from '@/lib/db/database';
+import { hrRange, kvGet, kvSet, loadDays, loadSleeps, loadWorkouts, openDb, type DB } from '@/lib/db/database';
 import { getState, log, setState } from '@/lib/store';
 
 import { minuteHr, nightVitals, sleepSpans, workoutSpans } from './spans';
@@ -17,6 +17,18 @@ export const healthAvailable = BloopHealth?.isAvailable() ?? false;
 const FIRST_DAYS = 30;
 const RESEND_DAYS = 2;
 const HR_OVERLAP_S = 600;
+/** Oldest HR stored since the last export (history offload): HR is re-sent from there. */
+const HR_DIRTY = 'healthHrDirtyFrom';
+
+/**
+ * Record that HR down to `ts` was just stored. An offload after a long disconnect brings HR older
+ * than the export cursor, which an export run in the meantime (foreground) may already have
+ * moved to "now": without this, those hours would never reach Health.
+ */
+export async function noteHrStored(db: DB, ts: number) {
+  const prev = await kvGet<number>(db, HR_DIRTY);
+  if (prev === null || ts < prev) await kvSet(db, HR_DIRTY, ts);
+}
 
 export async function connectHealth(): Promise<string[]> {
   if (!BloopHealth || !healthAvailable) return [];
@@ -52,6 +64,9 @@ async function run() {
     // Heart rate, per minute, day by day from the cursor.
     if (allowed.has('heartRate')) {
       let from = hrCursor === null ? windowStart : Math.max(windowStart, hrCursor - HR_OVERLAP_S);
+      // Backfilled HR behind the cursor: go back to it (bounded by the first-export depth).
+      const dirty = await kvGet<number>(db, HR_DIRTY);
+      if (dirty !== null) from = Math.min(from, Math.max(dirty, dayBounds(addDays(todayKey(), -FIRST_DAYS))[0]));
       from = Math.floor(from / 60) * 60;
       let total = 0;
       while (from < hrTo) {
@@ -60,6 +75,8 @@ async function run() {
         await kvSet(db, 'healthHrTo', to);
         from = to;
       }
+      // Clear the mark only if no newer offload moved it during this run.
+      if (dirty !== null && (await kvGet<number>(db, HR_DIRTY)) === dirty) await kvSet(db, HR_DIRTY, null);
       sent.push(`${total} min de FC`);
     }
 

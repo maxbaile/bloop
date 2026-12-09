@@ -75,6 +75,19 @@ describe('sleep edges', () => {
   });
 });
 
+describe('sleep worn evidence', () => {
+  test('a still strap without heart rate (off-wrist on a table) is not sleep', () => {
+    const t0 = 1_796_000_000;
+    const hr: HRSample[] = [];
+    const g: { ts: number; x: number; y: number; z: number }[] = [];
+    for (let t = 0; t < 9 * 3600; t++) {
+      g.push({ ts: t0 + t, x: 0, y: 0, z: 1 });
+      if (t >= 8 * 3600) hr.push({ ts: t0 + t, bpm: 75 }); // put back on for the last hour
+    }
+    expect(detectSleep(t0, t0 + 9 * 3600, hr, [], g).filter((s) => !s.isNap)).toHaveLength(0);
+  });
+});
+
 describe('protocol hardening', () => {
   test('a short history frame never reads its CRC as data', () => {
     // [type 47, version 24, …] cut before the HR byte, CRCs valid.
