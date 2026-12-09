@@ -41,3 +41,8 @@ example
 # generated native folders
 /ios
 /android
+
+# local captures from tools/capture.py (biometric data)
+*.jsonl
+.venv/
+.env

@@ -1,0 +1,270 @@
+/**
+ * On-device SQLite store. Two databases with the same schema: the real one (strap data) and a
+ * demo one (simulated streams run through the same analytics), so demo never pollutes real data.
+ */
+import * as SQLite from 'expo-sqlite';
+
+import { withSeq } from './seq';
+import type { DayMetrics, GravitySample, HRSample, RRSample, SkinSample, SleepSession, Workout } from '@/lib/analytics/types';
+
+export type DB = SQLite.SQLiteDatabase;
+
+const SCHEMA_VERSION = 6;
+
+const MIGRATION_1 = `
+PRAGMA journal_mode = WAL;
+CREATE TABLE IF NOT EXISTS hr (ts INTEGER PRIMARY KEY NOT NULL, bpm INTEGER NOT NULL) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS rr (ts INTEGER NOT NULL, ms INTEGER NOT NULL, PRIMARY KEY (ts, ms)) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS gravity (ts INTEGER PRIMARY KEY NOT NULL, x REAL NOT NULL, y REAL NOT NULL, z REAL NOT NULL) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS battery (ts INTEGER PRIMARY KEY NOT NULL, pct REAL, mv INTEGER, charging INTEGER) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS event (ts INTEGER NOT NULL, kind INTEGER NOT NULL, PRIMARY KEY (ts, kind)) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS day_metric (day TEXT PRIMARY KEY NOT NULL, json TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS sleep_session (start INTEGER PRIMARY KEY NOT NULL, day TEXT NOT NULL, json TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS sleep_day ON sleep_session(day);
+CREATE TABLE IF NOT EXISTS workout (start INTEGER PRIMARY KEY NOT NULL, day TEXT NOT NULL, json TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS workout_day ON workout(day);
+CREATE TABLE IF NOT EXISTS kv (key TEXT PRIMARY KEY NOT NULL, value TEXT NOT NULL);
+`;
+
+const MIGRATION_2 = `
+CREATE TABLE IF NOT EXISTS journal (day TEXT NOT NULL, key TEXT NOT NULL, value INTEGER NOT NULL, PRIMARY KEY (day, key)) WITHOUT ROWID;
+`;
+
+const MIGRATION_3 = `
+CREATE TABLE IF NOT EXISTS skin (ts INTEGER PRIMARY KEY NOT NULL, raw INTEGER NOT NULL) WITHOUT ROWID;
+`;
+
+/** Technical monitoring: battery levels, link, sync stats (key, ts) → value. */
+const MIGRATION_4 = `
+CREATE TABLE IF NOT EXISTS metric (key TEXT NOT NULL, ts INTEGER NOT NULL, value REAL NOT NULL, PRIMARY KEY (key, ts)) WITHOUT ROWID;
+`;
+
+/**
+ * R-R keyed by (ts, seq) instead of (ts, ms): the old key re-sorted the beats of one second by
+ * value, scrambling beat order (and HRV is computed from successive differences). The original
+ * order of already-stored beats is lost; they keep a value order.
+ */
+const MIGRATION_5 = `
+CREATE TABLE rr_v2 (ts INTEGER NOT NULL, seq INTEGER NOT NULL, ms INTEGER NOT NULL, PRIMARY KEY (ts, seq)) WITHOUT ROWID;
+INSERT INTO rr_v2 (ts, seq, ms) SELECT ts, ROW_NUMBER() OVER (PARTITION BY ts ORDER BY ms) - 1, ms FROM rr;
+DROP TABLE rr;
+ALTER TABLE rr_v2 RENAME TO rr;
+`;
+
+/** History records of a layout Bloop can't decode yet, kept raw (hex) instead of being trimmed away. */
+const MIGRATION_6 = `
+CREATE TABLE IF NOT EXISTS raw_frame (ts INTEGER NOT NULL, hex TEXT NOT NULL);
+`;
+
+const MIGRATIONS = [MIGRATION_1, MIGRATION_2, MIGRATION_3, MIGRATION_4, MIGRATION_5, MIGRATION_6];
+
+const cache = new Map<string, Promise<DB>>();
+
+export function openDb(name: 'bloop.db' | 'bloop-demo.db'): Promise<DB> {
+  let p = cache.get(name);
+  if (!p) {
+    p = (async () => {
+      const db = await SQLite.openDatabaseAsync(name);
+      const row = await db.getFirstAsync<{ user_version: number }>('PRAGMA user_version');
+      const from = row?.user_version ?? 0;
+      // One transaction per step, version bump included: an interrupted migration rolls back whole
+      // and simply runs again at the next launch.
+      for (let v = from; v < SCHEMA_VERSION; v++) {
+        try {
+          await db.execAsync(`BEGIN IMMEDIATE; ${MIGRATIONS[v]} PRAGMA user_version = ${v + 1}; COMMIT;`);
+        } catch (e) {
+          await db.execAsync('ROLLBACK').catch(() => undefined);
+          throw e;
+        }
+      }
+      return db;
+    })();
+    cache.set(name, p);
+  }
+  return p;
+}
+
+/** Multi-row INSERT OR IGNORE in chunks: one native call per chunk instead of per row. */
+async function bulkInsert(db: DB, table: string, cols: string[], rows: (number | string | null)[][]) {
+  if (rows.length === 0) return;
+  const per = Math.max(1, Math.floor(900 / cols.length));
+  const tuple = `(${cols.map(() => '?').join(',')})`;
+  for (let i = 0; i < rows.length; i += per) {
+    const chunk = rows.slice(i, i + per);
+    const sql = `INSERT OR IGNORE INTO ${table} (${cols.join(',')}) VALUES ${chunk.map(() => tuple).join(',')}`;
+    await db.runAsync(sql, chunk.flat());
+  }
+}
+
+export type StreamBatch = {
+  hr?: HRSample[];
+  rr?: RRSample[];
+  gravity?: GravitySample[];
+  skin?: SkinSample[];
+  battery?: { ts: number; pct?: number; mv?: number; charging?: boolean }[];
+  events?: { ts: number; kind: number }[];
+  raw?: { ts: number; hex: string }[];
+};
+
+/**
+ * Every transaction on the shared connection goes through this queue: expo-sqlite has one
+ * connection, so a live flush starting BEGIN while a history chunk or saveDay is mid-transaction
+ * would fail, and its rollback could abort the other writer.
+ */
+let writes: Promise<unknown> = Promise.resolve();
+export function serialWrite<T>(fn: () => Promise<T>): Promise<T> {
+  const run = writes.then(fn, fn);
+  writes = run.catch(() => undefined);
+  return run;
+}
+
+export async function insertStreams(db: DB, b: StreamBatch) {
+  await serialWrite(() => db.withTransactionAsync(async () => {
+    await bulkInsert(db, 'hr', ['ts', 'bpm'], (b.hr ?? []).map((s) => [s.ts, s.bpm]));
+    await bulkInsert(db, 'rr', ['ts', 'seq', 'ms'], withSeq(b.rr ?? []));
+    await bulkInsert(db, 'gravity', ['ts', 'x', 'y', 'z'], (b.gravity ?? []).map((s) => [s.ts, s.x, s.y, s.z]));
+    await bulkInsert(db, 'skin', ['ts', 'raw'], (b.skin ?? []).map((s) => [s.ts, s.raw]));
+    await bulkInsert(
+      db,
+      'battery',
+      ['ts', 'pct', 'mv', 'charging'],
+      (b.battery ?? []).map((s) => [s.ts, s.pct ?? null, s.mv ?? null, s.charging == null ? null : s.charging ? 1 : 0]),
+    );
+    await bulkInsert(db, 'event', ['ts', 'kind'], (b.events ?? []).map((e) => [e.ts, e.kind]));
+    await bulkInsert(db, 'raw_frame', ['ts', 'hex'], (b.raw ?? []).map((r) => [r.ts, r.hex]));
+  }));
+}
+
+export async function loadStreams(db: DB, from: number, to: number) {
+  const [hr, rr, gravity, skin] = await Promise.all([
+    db.getAllAsync<HRSample>('SELECT ts, bpm FROM hr WHERE ts >= ? AND ts < ? ORDER BY ts', from, to),
+    db.getAllAsync<RRSample>('SELECT ts, ms FROM rr WHERE ts >= ? AND ts < ? ORDER BY ts, seq', from, to),
+    db.getAllAsync<GravitySample>('SELECT ts, x, y, z FROM gravity WHERE ts >= ? AND ts < ? ORDER BY ts', from, to),
+    db.getAllAsync<SkinSample>('SELECT ts, raw FROM skin WHERE ts >= ? AND ts < ? ORDER BY ts', from, to),
+  ]);
+  return { hr, rr, gravity, skin };
+}
+
+export async function hrRange(db: DB, from: number, to: number): Promise<HRSample[]> {
+  return db.getAllAsync<HRSample>('SELECT ts, bpm FROM hr WHERE ts >= ? AND ts < ? ORDER BY ts', from, to);
+}
+
+export async function latestHrTs(db: DB): Promise<number | null> {
+  const r = await db.getFirstAsync<{ ts: number | null }>('SELECT MAX(ts) AS ts FROM hr');
+  return r?.ts ?? null;
+}
+
+export async function oldestHrTs(db: DB): Promise<number | null> {
+  const r = await db.getFirstAsync<{ ts: number | null }>('SELECT MIN(ts) AS ts FROM hr');
+  return r?.ts ?? null;
+}
+
+// ── Derived results ───────────────────────────────────────────────────────────
+
+export async function saveDay(db: DB, m: DayMetrics, sleeps: SleepSession[], workouts: Workout[]) {
+  await serialWrite(() => db.withTransactionAsync(async () => {
+    await db.runAsync('INSERT OR REPLACE INTO day_metric (day, json) VALUES (?, ?)', m.day, JSON.stringify(m));
+    await db.runAsync('DELETE FROM sleep_session WHERE day = ?', m.day);
+    await db.runAsync('DELETE FROM workout WHERE day = ?', m.day);
+    for (const s of sleeps) {
+      await db.runAsync('INSERT OR REPLACE INTO sleep_session (start, day, json) VALUES (?, ?, ?)', s.start, m.day, JSON.stringify(s));
+    }
+    for (const w of workouts) {
+      await db.runAsync('INSERT OR REPLACE INTO workout (start, day, json) VALUES (?, ?, ?)', w.start, m.day, JSON.stringify(w));
+    }
+  }));
+}
+
+export async function loadDays(db: DB, fromDay: string, toDay: string): Promise<DayMetrics[]> {
+  const rows = await db.getAllAsync<{ json: string }>(
+    'SELECT json FROM day_metric WHERE day >= ? AND day <= ? ORDER BY day',
+    fromDay,
+    toDay,
+  );
+  return rows.map((r) => JSON.parse(r.json));
+}
+
+export async function loadSleeps(db: DB, fromDay: string, toDay: string): Promise<(SleepSession & { day: string })[]> {
+  const rows = await db.getAllAsync<{ day: string; json: string }>(
+    'SELECT day, json FROM sleep_session WHERE day >= ? AND day <= ? ORDER BY start',
+    fromDay,
+    toDay,
+  );
+  return rows.map((r) => ({ ...JSON.parse(r.json), day: r.day }));
+}
+
+export async function loadWorkouts(db: DB, fromDay: string, toDay: string): Promise<(Workout & { day: string })[]> {
+  const rows = await db.getAllAsync<{ day: string; json: string }>(
+    'SELECT day, json FROM workout WHERE day >= ? AND day <= ? ORDER BY start',
+    fromDay,
+    toDay,
+  );
+  return rows.map((r) => ({ ...JSON.parse(r.json), day: r.day }));
+}
+
+// ── Key/value ────────────────────────────────────────────────────────────────
+
+export async function kvGet<T>(db: DB, key: string): Promise<T | null> {
+  const r = await db.getFirstAsync<{ value: string }>('SELECT value FROM kv WHERE key = ?', key);
+  return r ? (JSON.parse(r.value) as T) : null;
+}
+
+export async function kvSet(db: DB, key: string, value: unknown) {
+  await db.runAsync('INSERT OR REPLACE INTO kv (key, value) VALUES (?, ?)', key, JSON.stringify(value));
+}
+
+export async function wipe(db: DB) {
+  await db.execAsync(
+    'DELETE FROM hr; DELETE FROM rr; DELETE FROM gravity; DELETE FROM battery; DELETE FROM event; DELETE FROM day_metric; DELETE FROM sleep_session; DELETE FROM workout; DELETE FROM journal; DELETE FROM skin; DELETE FROM metric; DELETE FROM raw_frame; DELETE FROM kv WHERE key LIKE \'diag%\';',
+  );
+}
+
+// ── Journal ──────────────────────────────────────────────────────────────────
+
+export async function journalFor(db: DB, day: string): Promise<Record<string, 0 | 1>> {
+  const rows = await db.getAllAsync<{ key: string; value: 0 | 1 }>('SELECT key, value FROM journal WHERE day = ?', day);
+  return Object.fromEntries(rows.map((r) => [r.key, r.value]));
+}
+
+export async function setJournal(db: DB, day: string, key: string, value: 0 | 1 | null) {
+  if (value === null) await db.runAsync('DELETE FROM journal WHERE day = ? AND key = ?', day, key);
+  else await db.runAsync('INSERT OR REPLACE INTO journal (day, key, value) VALUES (?, ?, ?)', day, key, value);
+}
+
+export async function allJournal(db: DB): Promise<{ day: string; key: string; value: 0 | 1 }[]> {
+  return db.getAllAsync('SELECT day, key, value FROM journal ORDER BY day');
+}
+
+// ── Technical metrics ────────────────────────────────────────────────────────
+
+export type MetricPoint = { ts: number; value: number };
+
+export async function addMetrics(db: DB, rows: { key: string; ts: number; value: number }[]) {
+  if (!rows.length) return;
+  await bulkInsert(db, 'metric', ['key', 'ts', 'value'], rows.map((r) => [r.key, r.ts, r.value]));
+}
+
+export async function loadMetrics(db: DB, keys: string[], from: number): Promise<Record<string, MetricPoint[]>> {
+  const rows = await db.getAllAsync<{ key: string; ts: number; value: number }>(
+    `SELECT key, ts, value FROM metric WHERE key IN (${keys.map(() => '?').join(',')}) AND ts >= ? ORDER BY ts`,
+    ...keys,
+    from,
+  );
+  const out: Record<string, MetricPoint[]> = Object.fromEntries(keys.map((k) => [k, []]));
+  for (const r of rows) out[r.key].push({ ts: r.ts, value: r.value });
+  return out;
+}
+
+export async function pruneMetrics(db: DB, before: number) {
+  await db.runAsync('DELETE FROM metric WHERE ts < ?', before);
+}
+
+/** Seconds with HR and number of stored R-R intervals since `from`. */
+export async function streamCounts(db: DB, from: number): Promise<{ hr: number; rr: number }> {
+  const [hr, rr] = await Promise.all([
+    db.getFirstAsync<{ n: number }>('SELECT COUNT(*) n FROM hr WHERE ts >= ?', from),
+    db.getFirstAsync<{ n: number }>('SELECT COUNT(*) n FROM rr WHERE ts >= ?', from),
+  ]);
+  return { hr: hr?.n ?? 0, rr: rr?.n ?? 0 };
+}
+

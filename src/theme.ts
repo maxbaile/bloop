@@ -1,0 +1,39 @@
+/**
+ * Bloop design tokens. Dark-only, high-contrast, three signature colors:
+ * recovery (green / yellow / red band), strain (blue) and sleep (cool steel blue).
+ */
+import type { RecoveryBand } from '@/lib/analytics/recovery';
+import { recoveryBand } from '@/lib/analytics/recovery';
+
+export const C = {
+  bg: '#000000',
+  bgTop: '#0E1A22',
+  card: '#101418',
+  cardHigh: '#171C21',
+  line: '#1F262D',
+  text: '#FFFFFF',
+  text2: '#9BA6B0',
+  text3: '#5E6974',
+  green: '#1FE07C',
+  yellow: '#FFD23F',
+  red: '#FF3B4E',
+  strain: '#1F8FFF',
+  sleep: '#8FB0CE',
+  deep: '#6E5BFF',
+  rem: '#C25BFF',
+  light: '#8FB0CE',
+  wake: '#E8EDF2',
+} as const;
+
+export const bandColor: Record<RecoveryBand, string> = { green: C.green, yellow: C.yellow, red: C.red };
+export const recoveryColor = (v: number | null) => (v === null ? C.text3 : bandColor[recoveryBand(v)]);
+
+export const F = {
+  /** Condensed display face for numbers and labels. */
+  num: 'BarlowCondensed_700Bold',
+  numMedium: 'BarlowCondensed_600SemiBold',
+  label: 'BarlowCondensed_600SemiBold',
+} as const;
+
+export const S = { xs: 4, sm: 8, md: 12, lg: 16, xl: 24, xxl: 32 } as const;
+export const R = { card: 14, pill: 999 } as const;

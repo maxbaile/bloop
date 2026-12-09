@@ -1,0 +1,95 @@
+import type { StressDay } from './stress';
+
+/** Unix seconds everywhere. */
+export type HRSample = { ts: number; bpm: number };
+/** `gap`: this beat does not directly follow the previous one (a beat between them was removed). */
+export type RRSample = { ts: number; ms: number; gap?: boolean };
+export type GravitySample = { ts: number; x: number; y: number; z: number };
+/** Raw WHOOP 4.0 skin-temperature register (not °C, see vitals.ts). */
+export type SkinSample = { ts: number; raw: number };
+
+export type Sex = 'male' | 'female';
+
+export type Profile = {
+  name: string;
+  age: number;
+  sex: Sex;
+  weightKg: number;
+  heightCm: number;
+  /** Optional manual override; otherwise Tanaka 208 − 0.7·age, raised by observed peaks. */
+  maxHrOverride?: number;
+  /** Baseline nightly sleep need in hours before strain/debt adjustments. */
+  sleepNeedHours: number;
+};
+
+export const DEFAULT_PROFILE: Profile = {
+  name: '',
+  age: 30,
+  sex: 'male',
+  weightKg: 75,
+  heightCm: 178,
+  sleepNeedHours: 7.75,
+};
+
+export type Stage = 'wake' | 'light' | 'deep' | 'rem';
+export type StageSegment = { stage: Stage; start: number; end: number };
+
+export type SleepSession = {
+  start: number;
+  end: number;
+  /** Minutes. */
+  inBed: number;
+  asleep: number;
+  light: number;
+  deep: number;
+  rem: number;
+  awake: number;
+  /** 0–1, asleep / in bed. */
+  efficiency: number;
+  disturbances: number;
+  restingHr: number | null;
+  /** Mean RMSSD over 5-min windows, ms. */
+  hrv: number | null;
+  stages: StageSegment[];
+  isNap: boolean;
+};
+
+export type Workout = {
+  start: number;
+  end: number;
+  avgHr: number;
+  maxHr: number;
+  strain: number;
+  calories: number;
+  /** Seconds spent in HR zones 1–5 (index 0 = zone 1). */
+  zones: number[];
+};
+
+export type BaselineStatus = 'calibrating' | 'provisional' | 'trusted';
+
+export type DayMetrics = {
+  /** Local day key, YYYY-MM-DD. */
+  day: string;
+  recovery: number | null;
+  strain: number | null;
+  sleepPerformance: number | null;
+  /** Minutes of sleep needed for 100 % (baseline + strain + debt). */
+  sleepNeed: number | null;
+  /** Minutes asleep in the main sleep + naps. */
+  sleepMinutes: number | null;
+  hrv: number | null;
+  restingHr: number | null;
+  calories: number | null;
+  avgHr: number | null;
+  maxHr: number | null;
+  /** Seconds in zones 1–5 over the whole day. */
+  zones: number[];
+  baselineStatus: BaselineStatus;
+  nightsOfData: number;
+  /** Night respiratory rate, breaths/min (from heart rhythm). */
+  respRate?: number | null;
+  /** Night median of the raw skin-temperature register; only its change vs baseline is meaningful. */
+  skinRaw?: number | null;
+  /** Stress over the day in 5-min buckets (absent on rows computed before stress existed). */
+  stress?: StressDay | null;
+};

@@ -1,23 +1,40 @@
 {
   "expo": {
-    "name": "bloop",
+    "name": "Bloop",
     "slug": "bloop",
     "version": "1.0.0",
     "orientation": "portrait",
     "icon": "./assets/images/icon.png",
     "scheme": "bloop",
-    "userInterfaceStyle": "automatic",
+    "userInterfaceStyle": "dark",
     "ios": {
-      "icon": "./assets/expo.icon"
+      "icon": "./assets/expo.icon",
+      "bundleIdentifier": "app.bloop.companion",
+      "supportsTablet": false,
+      "infoPlist": {
+        "NSBluetoothAlwaysUsageDescription": "Bloop se connecte à ton bracelet en Bluetooth pour récupérer ta fréquence cardiaque, ton sommeil et ton activité. Les données restent sur ton téléphone.",
+        "UIBackgroundModes": [
+          "bluetooth-central"
+        ],
+        "ITSAppUsesNonExemptEncryption": false,
+        "NSHealthUpdateUsageDescription": "Bloop enregistre dans Santé ta fréquence cardiaque, ton sommeil, tes séances et tes signes vitaux de la nuit, mesurés par ton bracelet.",
+        "NSHealthShareUsageDescription": "Bloop ne lit pas tes données Santé : il y écrit seulement les mesures de ton bracelet."
+      },
+      "appleTeamId": "7STKGSLBEN",
+      "entitlements": {
+        "com.apple.developer.healthkit": true,
+        "com.apple.developer.healthkit.access": []
+      }
     },
     "android": {
       "adaptiveIcon": {
-        "backgroundColor": "#E6F4FE",
+        "backgroundColor": "#000000",
         "foregroundImage": "./assets/images/android-icon-foreground.png",
         "backgroundImage": "./assets/images/android-icon-background.png",
         "monochromeImage": "./assets/images/android-icon-monochrome.png"
       },
-      "predictiveBackGestureEnabled": false
+      "predictiveBackGestureEnabled": false,
+      "package": "app.bloop.companion"
     },
     "web": {
       "output": "server",
@@ -28,15 +45,23 @@
       [
         "expo-splash-screen",
         {
-          "backgroundColor": "#208AEF",
+          "backgroundColor": "#000000",
           "image": "./assets/images/splash-icon.png",
           "imageWidth": 76
+        }
+      ],
+      "expo-sqlite",
+      [
+        "expo-notifications",
+        {
+          "enableRemoteNotifications": false
         }
       ]
     ],
     "experiments": {
       "typedRoutes": true,
       "reactCompiler": true
-    }
+    },
+    "backgroundColor": "#000000"
   }
 }
