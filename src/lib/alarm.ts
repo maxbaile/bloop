@@ -39,6 +39,18 @@ export function nextWake(s: AlarmSettings, now = new Date()): number | null {
 }
 
 /**
+ * The wake to store on the strap when (re-)arming at `now` (unix s). Normally the next one after
+ * the alarm that already rang (`dismissedFor`), but nextWake skips the coming minute: re-arming
+ * then (a reconnect at 06:59:30) keeps the imminent 07:00 already armed instead of jumping to
+ * tomorrow's, as long as it still matches the settings.
+ */
+export function wakeToArm(s: AlarmSettings, now: number, armed: number | null, dismissedFor: number): number | null {
+  const wake = nextWake(s, new Date(Math.max(now, dismissedFor + 60) * 1000));
+  if (wake === null || armed === null || armed <= now || armed >= wake || armed === dismissedFor) return wake;
+  return nextWake(s, new Date((armed - 61) * 1000)) === armed ? armed : wake;
+}
+
+/**
  * Inside the wake window, is now a good moment to wake? True when the last 3 minutes of heart
  * rate sit clearly above the night's floor (10th percentile of the last hour), by 8 bpm or 15 %:
  * light sleep, REM or a micro-arousal rather than deep sleep. (+5 bpm fired on ordinary noise.)

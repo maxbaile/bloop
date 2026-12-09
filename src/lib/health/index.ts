@@ -30,6 +30,15 @@ export async function noteHrStored(db: DB, ts: number) {
   if (prev === null || ts < prev) await kvSet(db, HR_DIRTY, ts);
 }
 
+/** Oldest day recomputed since the last export: its nights, vitals and workouts are re-sent. */
+const DAYS_DIRTY = 'healthDaysDirtyFrom';
+
+/** Called after an analysis run that rewrote days from `day` (e.g. after a long offload). */
+export async function noteDaysRecomputed(db: DB, day: string) {
+  const prev = await kvGet<string>(db, DAYS_DIRTY);
+  if (prev === null || day < prev) await kvSet(db, DAYS_DIRTY, day);
+}
+
 export async function connectHealth(): Promise<string[]> {
   if (!BloopHealth || !healthAvailable) return [];
   await BloopHealth.requestAuthorization();
@@ -55,7 +64,10 @@ async function run() {
   const now = Math.floor(Date.now() / 1000);
   const hrTo = Math.floor(now / 60) * 60;
   const hrCursor = await kvGet<number>(db, 'healthHrTo');
-  const fromDay = addDays(todayKey(), hrCursor === null ? -FIRST_DAYS : -RESEND_DAYS);
+  const oldestDay = addDays(todayKey(), -FIRST_DAYS);
+  const daysDirty = await kvGet<string>(db, DAYS_DIRTY);
+  let fromDay = addDays(todayKey(), hrCursor === null ? -FIRST_DAYS : -RESEND_DAYS);
+  if (daysDirty !== null && daysDirty < fromDay) fromDay = daysDirty < oldestDay ? oldestDay : daysDirty;
   const windowStart = dayBounds(fromDay)[0];
   const allowed = new Set(H.authorizedTypes());
   const sent: string[] = [];
@@ -66,7 +78,7 @@ async function run() {
       let from = hrCursor === null ? windowStart : Math.max(windowStart, hrCursor - HR_OVERLAP_S);
       // Backfilled HR behind the cursor: go back to it (bounded by the first-export depth).
       const dirty = await kvGet<number>(db, HR_DIRTY);
-      if (dirty !== null) from = Math.min(from, Math.max(dirty, dayBounds(addDays(todayKey(), -FIRST_DAYS))[0]));
+      if (dirty !== null) from = Math.min(from, Math.max(dirty, dayBounds(oldestDay)[0]));
       from = Math.floor(from / 60) * 60;
       let total = 0;
       while (from < hrTo) {
@@ -98,6 +110,8 @@ async function run() {
     if (allowed.has('sleep')) sent.push(`${await H.replaceSleep(from, now, sleepSpans(sleeps))} segments de sommeil`);
     if (allowed.has('workout')) sent.push(`${await H.replaceWorkouts(from, now, workoutSpans(workouts))} séances`);
 
+    // Everything from that day is sent: clear the mark unless an analysis moved it meanwhile.
+    if (daysDirty !== null && (await kvGet<string>(db, DAYS_DIRTY)) === daysDirty) await kvSet(db, DAYS_DIRTY, null);
     await kvSet(db, 'healthLastExport', now);
     setState({ healthLastExport: now });
     log(`Apple Santé : ${sent.join(', ') || 'rien à envoyer'}`);

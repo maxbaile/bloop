@@ -13,7 +13,7 @@
 import { AppState as RNAppState } from 'react-native';
 
 import { WhoopBle, type Channel } from '@modules/whoop-ble';
-import { formatAlarm, goodMomentToWake, nextWake } from '@/lib/alarm';
+import { formatAlarm, goodMomentToWake, wakeToArm } from '@/lib/alarm';
 import { anchorLive, hrvRmssd } from '@/lib/analytics/hrv';
 import { median } from '@/lib/analytics/stats';
 import type { HRSample, RRSample } from '@/lib/analytics/types';
@@ -245,10 +245,10 @@ class StrapClient {
    * on every connection, after it fires, after a smart wake and whenever the settings change.
    */
   async armAlarm() {
-    if (!this.bonded || !this.handshakeDone) return;
+    // Demo mode only shows the screens: the real strap's alarm is never touched from there.
+    if (!this.bonded || !this.handshakeDone || getState().mode !== 'strap') return;
     const { alarm, alarmArmed } = getState();
-    const after = new Date(Math.max(Date.now(), (this.dismissedFor + 60) * 1000));
-    const wake = nextWake(alarm, after);
+    const wake = wakeToArm(alarm, Date.now() / 1000, alarmArmed, this.dismissedFor);
     const db = await openDb('bloop.db');
     try {
       if (wake === null) {
@@ -269,7 +269,7 @@ class StrapClient {
 
   /** Test: a firmware alarm in `seconds`, then the regular one again. */
   async testAlarm(seconds = 60) {
-    if (!this.bonded) return;
+    if (!this.bonded || getState().mode !== 'strap') return;
     const at = Math.floor(Date.now() / 1000) + seconds;
     await this.send(Cmd.SET_ALARM_TIME, setAlarmPayload(at), true);
     await this.send(Cmd.GET_ALARM_TIME, [0x01]);
@@ -284,8 +284,8 @@ class StrapClient {
    * the beat stream and strap events, never by a bare JS timer.
    */
   private smartWakeTick() {
-    const { alarm, alarmArmed } = getState();
-    if (!alarm.enabled || alarm.window <= 0 || alarmArmed === null || this.smartWokeFor === alarmArmed) return;
+    const { alarm, alarmArmed, mode } = getState();
+    if (mode !== 'strap' || !alarm.enabled || alarm.window <= 0 || alarmArmed === null || this.smartWokeFor === alarmArmed) return;
     const now = Math.floor(Date.now() / 1000);
     if (now < alarmArmed - alarm.window * 60 || now >= alarmArmed - 120) return;
     if (!goodMomentToWake(this.nightHr, now)) return;
