@@ -4,11 +4,11 @@
  * into a 5-min trace and, while an activity runs, into its samples. The ticker keeps going
  * while an activity runs even if no screen is watching, so switching tabs loses nothing.
  */
-import { useSyncExternalStore } from 'react';
+import { useSyncExternalStore } from "react";
 
-import { calories, strain } from '@/lib/analytics/strain';
-import type { HRSample, Profile } from '@/lib/analytics/types';
-import { getState } from '@/lib/store';
+import { calories, strain } from "@/lib/analytics/strain";
+import type { HRSample, Profile } from "@/lib/analytics/types";
+import { getState } from "@/lib/store";
 
 const TRACE_SEC = 300;
 
@@ -23,7 +23,12 @@ export type Activity = {
   samples: HRSample[];
 };
 
-export type Live = { now: number; hr: number | null; trace: HRSample[]; activity: Activity | null };
+export type Live = {
+  now: number;
+  hr: number | null;
+  trace: HRSample[];
+  activity: Activity | null;
+};
 
 /** Longest tick gap still counted as tracked time; past it the gap was not measured. */
 const MAX_TICK_GAP = 5;
@@ -35,7 +40,8 @@ const listeners = new Set<() => void>();
 let timer: ReturnType<typeof setInterval> | null = null;
 
 const nowSec = () => Math.floor(Date.now() / 1000);
-const running = (a: Activity | null) => !!a && a.end === null && a.pausedAt === null;
+const running = (a: Activity | null) =>
+  !!a && a.end === null && a.pausedAt === null;
 
 /** Active time, pauses excluded. */
 export function activeSeconds(a: Activity, now: number): number {
@@ -68,14 +74,22 @@ function tick() {
     snapMode = s.mode;
   }
   let a = snap.activity;
-  // The ticker was suspended (phone locked, app in background): nothing was measured in the gap,
-  // so it counts as a pause, or the duration would outgrow the samples strain and calories use.
+
+  const hr = s.mode === "demo" ? demoHr(now, a) : s.hr;
+  // Unmeasured time is not tracked time: a suspended ticker (phone locked, app in background) or
+  // a strap without HR (disconnected) counts as a pause, or the duration would outgrow the
+  // samples that strain, calories and zones are computed from.
   const last = a ? Math.max(snap.now, a.start, a.samples.at(-1)?.ts ?? 0) : 0;
-  if (a && running(a) && now - last > MAX_TICK_GAP) a = { ...a, pausedSec: a.pausedSec + now - last - 1 };
-  const hr = s.mode === 'demo' ? demoHr(now, a) : s.hr;
+  if (a && running(a)) {
+    const gap =
+      hr == null ? now - last : now - last > MAX_TICK_GAP ? now - last - 1 : 0;
+    if (gap > 0) a = { ...a, pausedSec: a.pausedSec + gap };
+  }
   const trace = snap.trace.filter((p) => p.ts > now - TRACE_SEC);
   // Demo: start with five minutes already drawn, as if the strap had been streaming.
-  if (s.mode === 'demo' && !trace.length) for (let t = now - TRACE_SEC + 1; t < now; t++) trace.push({ ts: t, bpm: demoHr(t, null) });
+  if (s.mode === "demo" && !trace.length)
+    for (let t = now - TRACE_SEC + 1; t < now; t++)
+      trace.push({ ts: t, bpm: demoHr(t, null) });
   if (hr != null) trace.push({ ts: now, bpm: hr });
   let activity = a;
   if (a && running(a) && hr != null) {
@@ -114,7 +128,13 @@ export function useLive(): Live {
 }
 
 export function startActivity() {
-  setActivity({ start: nowSec(), pausedAt: null, pausedSec: 0, end: null, samples: [] });
+  setActivity({
+    start: nowSec(),
+    pausedAt: null,
+    pausedSec: 0,
+    end: null,
+    samples: [],
+  });
   ensureTicker();
 }
 
@@ -123,7 +143,9 @@ export function togglePause() {
   if (!a || a.end !== null) return;
   const now = nowSec();
   setActivity(
-    a.pausedAt === null ? { ...a, pausedAt: now } : { ...a, pausedAt: null, pausedSec: a.pausedSec + now - a.pausedAt },
+    a.pausedAt === null
+      ? { ...a, pausedAt: now }
+      : { ...a, pausedAt: null, pausedSec: a.pausedSec + now - a.pausedAt },
   );
 }
 
@@ -137,9 +159,21 @@ export function closeActivity() {
   setActivity(null);
 }
 
-export type ActivityStats = { seconds: number; strain: number; avgHr: number | null; maxHr: number | null; calories: number };
+export type ActivityStats = {
+  seconds: number;
+  strain: number;
+  avgHr: number | null;
+  maxHr: number | null;
+  calories: number;
+};
 
-export function activityStats(a: Activity, now: number, profile: Profile, restingHr: number, maxHr: number): ActivityStats {
+export function activityStats(
+  a: Activity,
+  now: number,
+  profile: Profile,
+  restingHr: number,
+  maxHr: number,
+): ActivityStats {
   const s = a.samples;
   let sum = 0;
   let top = 0;
@@ -153,7 +187,10 @@ export function activityStats(a: Activity, now: number, profile: Profile, restin
     avgHr: s.length ? Math.round(sum / s.length) : null,
     maxHr: s.length ? top : null,
     // One sample a second, so the window is the sample count; pause gaps are not billed.
-    calories: s.length > 1 ? Math.round(calories(s, profile, restingHr, maxHr, s.length)) : 0,
+    calories:
+      s.length > 1
+        ? Math.round(calories(s, profile, restingHr, maxHr, s.length))
+        : 0,
   };
 }
 
@@ -161,5 +198,15 @@ export function activityStats(a: Activity, now: number, profile: Profile, restin
 export function hrZone(hr: number | null, maxHr: number): number {
   if (!hr) return 0;
   const p = hr / maxHr;
-  return p >= 0.9 ? 5 : p >= 0.8 ? 4 : p >= 0.7 ? 3 : p >= 0.6 ? 2 : p >= 0.5 ? 1 : 0;
+  return p >= 0.9
+    ? 5
+    : p >= 0.8
+      ? 4
+      : p >= 0.7
+        ? 3
+        : p >= 0.6
+          ? 2
+          : p >= 0.5
+            ? 1
+            : 0;
 }
