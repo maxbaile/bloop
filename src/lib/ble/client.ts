@@ -76,8 +76,12 @@ class StrapClient {
   private nightHr: HRSample[] = [];
   /** Last smart-wake check (ms); checks are driven by incoming beats, see ingestHr. */
   private lastSmartCheck = 0;
-  /** Remaining wake bursts and when the next one is due (ms). */
-  private bursts = { left: 0, at: 0 };
+  /** Firmware alarm moved to "now" by a smart wake (unix s), until it has rung. */
+  private earlyAlarmAt: number | null = null;
+  /** Planned wake time the user is already up for: armAlarm moves on to the next one. */
+  private dismissedFor = 0;
+  /** Deferred actions, also run from incoming BLE traffic (see `later`). */
+  private due: { at: number; run: () => void }[] = [];
   /** Wake instant already handled by a smart (early) wake; the next arming skips past it. */
   private smartWokeFor = 0;
 
@@ -194,7 +198,37 @@ class StrapClient {
     if (!this.bonded) return;
     await this.send(Cmd.RUN_HAPTICS_PATTERN, hapticsPayload(2, loops), true);
     await this.send(Cmd.RUN_ALARM, [0x01], true);
-    setTimeout(() => this.armAlarm(), 3000);
+    this.later(3000, () => this.armAlarm());
+  }
+
+  /**
+   * setTimeout that also runs from incoming BLE notifications. In the background iOS can hold JS
+   * timers back for a long time (a 3 s timer after a smart wake ran 42 min later, at 09:12 for a
+   * 09:00 backup alarm), while the strap's notifications keep waking the app every second.
+   */
+  private later(ms: number, fn: () => void) {
+    let done = false;
+    const job = {
+      at: Date.now() + ms,
+      run: () => {
+        if (done) return;
+        done = true;
+        this.due = this.due.filter((j) => j !== job);
+        fn();
+      },
+    };
+    this.due.push(job);
+    setTimeout(job.run, ms);
+  }
+
+  private wait(ms: number) {
+    return new Promise<void>((r) => this.later(ms, r));
+  }
+
+  private runDue() {
+    if (this.due.length === 0) return;
+    const now = Date.now();
+    for (const j of [...this.due]) if (j.at <= now) j.run();
   }
 
   // ── Smart alarm ────────────────────────────────────────────────────────────
@@ -206,7 +240,7 @@ class StrapClient {
   async armAlarm() {
     if (!this.bonded || !this.handshakeDone) return;
     const { alarm, alarmArmed } = getState();
-    const after = new Date(Math.max(Date.now(), (this.smartWokeFor + 60) * 1000));
+    const after = new Date(Math.max(Date.now(), (this.dismissedFor + 60) * 1000));
     const wake = nextWake(alarm, after);
     const db = await openDb('bloop.db');
     try {
@@ -233,50 +267,68 @@ class StrapClient {
     await this.send(Cmd.SET_ALARM_TIME, setAlarmPayload(at), true);
     await this.send(Cmd.GET_ALARM_TIME, [0x01]);
     log(`Test du réveil : le bracelet doit vibrer à ${clockText(at)}`);
-    setTimeout(() => this.armAlarm(), (seconds + 45) * 1000);
+    this.later((seconds + 45) * 1000, () => this.armAlarm());
   }
 
-  /** In the wake window, buzz early at the first light-sleep moment (the firmware alarm stays as backup). */
+  /**
+   * In the wake window, at the first light-sleep moment, move the strap's own alarm to 20 s from
+   * now: the full firmware alarm wakes far better than a short haptic pattern. Once it has rung
+   * (event 100), the planned wake time is stored again as a backup. Everything here is driven by
+   * the beat stream and strap events, never by a bare JS timer.
+   */
   private smartWakeTick() {
     const { alarm, alarmArmed } = getState();
     if (!alarm.enabled || alarm.window <= 0 || alarmArmed === null || this.smartWokeFor === alarmArmed) return;
     const now = Math.floor(Date.now() / 1000);
-    if (now < alarmArmed - alarm.window * 60 || now >= alarmArmed - 60) return;
+    if (now < alarmArmed - alarm.window * 60 || now >= alarmArmed - 120) return;
     if (!goodMomentToWake(this.nightHr, now)) return;
     this.smartWokeFor = alarmArmed;
+    const at = now + 20;
+    this.earlyAlarmAt = at;
     log(`Réveil intelligent à ${clockText(now)} (sommeil léger), alarme de ${formatAlarm(alarm)} en secours`);
-    // Three bursts 20 s apart (one short pattern rarely wakes anyone), paced by incoming beats.
-    this.bursts = { left: 3, at: 0 };
-    this.burstTick();
+    this.storeAlarm(at).catch((e) => log(`Réveil intelligent non programmé : ${(e as Error).message}`));
+    // If the early alarm never reports back, the backup must not stay lost.
+    this.later(120_000, () => {
+      if (this.earlyAlarmAt === at) this.restoreBackup('sans confirmation du bracelet');
+    });
   }
 
-  private burstTick() {
-    if (this.bursts.left <= 0 || Date.now() < this.bursts.at) return;
-    this.bursts = { left: this.bursts.left - 1, at: Date.now() + 20_000 };
-    const last = this.bursts.left === 0;
-    this.send(Cmd.RUN_HAPTICS_PATTERN, hapticsPayload(2, 3), true)
-      .then(() => this.send(Cmd.RUN_ALARM, [0x01], true))
-      .then(() => (last ? this.rearmBackup() : undefined))
-      .catch(() => undefined);
-  }
-
-  /**
-   * RUN_ALARM may consume the strap's stored alarm: after a smart wake, store the planned wake
-   * time again, so the backup still rings if the user falls back asleep (dropped when they open the app).
-   */
-  private async rearmBackup() {
-    const at = getState().alarmArmed;
-    if (at === null || at * 1000 <= Date.now()) return;
-    await new Promise((r) => setTimeout(r, 3000));
+  private async storeAlarm(at: number) {
     await this.send(Cmd.SET_ALARM_TIME, setAlarmPayload(at), true);
     await this.send(Cmd.GET_ALARM_TIME, [0x01]);
-    log(`Alarme de secours reprogrammée à ${clockText(at)}`);
   }
 
-  /** The user is up (opened the app after a smart wake): drop the backup alarm, arm tomorrow's. */
+  /** After a smart wake: the planned wake time goes back into the strap's single alarm slot. */
+  private restoreBackup(why: string) {
+    this.earlyAlarmAt = null;
+    const at = getState().alarmArmed;
+    if (at === null || at * 1000 <= Date.now() + 30_000) return;
+    this.storeAlarm(at)
+      .then(() => log(`Alarme de secours reprogrammée à ${clockText(at)} (${why})`))
+      .catch((e) => log(`Alarme de secours non reprogrammée : ${(e as Error).message}`));
+  }
+
+  /** The strap finished an alarm buzz (event 100 / 57). */
+  private onAlarmRang() {
+    const now = Date.now() / 1000;
+    const armed = getState().alarmArmed;
+    if (this.earlyAlarmAt !== null && now >= this.earlyAlarmAt - 5 && now - this.earlyAlarmAt < 600) {
+      log('Réveil intelligent : le bracelet a vibré');
+      this.later(3000, () => this.restoreBackup('après le réveil intelligent'));
+    } else if (armed !== null && now >= armed && now - armed < 600) {
+      log('Réveil : le bracelet a vibré');
+      this.dismissedFor = armed;
+      this.later(5000, () => this.armAlarm());
+    }
+  }
+
+  /** The user is up (opened the app after a smart wake): drop the backup alarm, arm the next one. */
   private onAwake() {
     const armed = getState().alarmArmed;
-    if (armed !== null && this.smartWokeFor === armed) this.armAlarm();
+    if (armed !== null && this.smartWokeFor === armed && this.earlyAlarmAt === null) {
+      this.dismissedFor = armed;
+      this.armAlarm();
+    }
   }
 
   // ── Native events ───────────────────────────────────────────────────────────
@@ -308,7 +360,7 @@ class StrapClient {
     this.send(Cmd.SEND_R10_R11_REALTIME, [0x00]); // stop the ~2/s type-43 raw flood
     this.send(Cmd.REPORT_VERSION_INFO);
     this.send(Cmd.GET_DATA_RANGE);
-    setTimeout(() => this.requestSync('connect'), 1500);
+    this.later(1500, () => this.requestSync('connect'));
     // Live R-R once the first offload is done (setRealtime defers while it runs).
     this.wantRealtime = RNAppState.currentState === 'active';
 
@@ -375,6 +427,7 @@ class StrapClient {
   }
 
   private onNotify(channel: Channel, bytes: Uint8Array) {
+    this.runDue();
     this.lastDataAt = Date.now();
     countNotification();
     if (channel === 'hr') return this.onStandardHR(bytes);
@@ -431,15 +484,8 @@ class StrapClient {
         if (p.event !== EventNum.BATTERY_LEVEL && p.event !== EventNum.EXTENDED_BATTERY_INFORMATION) {
           log(`Événement bracelet ${p.event}`);
         }
-        if (p.event === EventNum.ALARM_FIRED || p.event === EventNum.HAPTICS_TERMINATED) {
-          // WHOOP 4.0 reports a fired alarm as "haptics terminated" (event 100) once the buzz ends.
-          const armed = getState().alarmArmed;
-          const now = Date.now() / 1000;
-          if (armed !== null && now >= armed && now - armed < 600) {
-            log('Réveil : le bracelet a vibré');
-            setTimeout(() => this.armAlarm(), 5000);
-          }
-        }
+        // WHOOP 4.0 reports a fired alarm as "haptics terminated" (event 100) once the buzz ends.
+        if (p.event === EventNum.ALARM_FIRED || p.event === EventNum.HAPTICS_TERMINATED) this.onAlarmRang();
         if (p.event === EventNum.WRIST_ON) setState({ worn: true });
         if (p.event === EventNum.WRIST_OFF) setState({ worn: false });
         if (p.event === EventNum.CHARGING_ON) setState({ charging: true });
@@ -492,7 +538,6 @@ class StrapClient {
       this.lastSmartCheck = now;
       this.smartWakeTick();
     }
-    this.burstTick();
     sampleDevices();
     if (this.nightHr[0].ts < ts - NIGHT_HR_S) this.nightHr = this.nightHr.filter((s) => s.ts >= ts - NIGHT_HR_S);
     for (const ms of rr) this.liveRr.push({ ts, ms });
@@ -633,7 +678,7 @@ class StrapClient {
       // A write-without-response resolves as soon as iOS queues it. Firmware 41.x silently drops
       // commands that arrive back to back (a real strap answered only 1 of 6 handshake commands
       // sent in the same millisecond), so pace them like the validated Mac capture (0.3 s).
-      if (!withResponse) await new Promise((r) => setTimeout(r, COMMAND_GAP_MS));
+      if (!withResponse) await this.wait(COMMAND_GAP_MS);
     };
     const p = this.writeChain.then(run, run);
     this.writeChain = p.catch(() => undefined);

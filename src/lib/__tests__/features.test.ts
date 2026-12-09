@@ -8,6 +8,7 @@ import type { HRSample } from '@/lib/analytics/types';
 import { activityMessage, bedtimeFor, bedtimeMessage, morningMessage } from '@/lib/notifications/messages';
 import { setAlarmPayload } from '@/lib/protocol/commands';
 import { anchorLive, anchorRR } from '@/lib/analytics/hrv';
+import { detectSleep } from '@/lib/analytics/sleep';
 import { zoneSeconds } from '@/lib/analytics/strain';
 import { buildFrame } from '@/lib/protocol/framing';
 import { parseFrame } from '@/lib/protocol/parse';
@@ -48,6 +49,29 @@ describe('stress', () => {
     const hr = [0, 1, 2, 298, 299, 300].map((t) => ({ ts: from + t, bpm: 60 }));
     const d = stressDay({ from, to: from + 301, hr, rr: [], gravity: [], restingHr: 58, baselineHrv: 60, maxHr: 190 });
     expect(d.low + d.medium + d.high).toBe(0);
+  });
+});
+
+describe('sleep edges', () => {
+  test('lying still but awake in bed is trimmed off; short dozes are naps', () => {
+    const t0 = 1_796_000_000;
+    const hr: HRSample[] = [];
+    const g: { ts: number; x: number; y: number; z: number }[] = [];
+    // 2 h awake moving, 6 h still asleep at 55 bpm, then 40 min still but awake at 80 bpm, 30 min moving.
+    for (let t = 0; t < 9.2 * 3600; t++) {
+      const asleep = t >= 7200 && t < 7200 + 6 * 3600;
+      const stillAwake = t >= 7200 + 6 * 3600 && t < 7200 + 6 * 3600 + 2400;
+      hr.push({ ts: t0 + t, bpm: asleep ? 55 : stillAwake ? 80 : 95 });
+      const moving = !asleep && !stillAwake;
+      g.push({ ts: t0 + t, x: moving ? Math.sin(t) * 0.3 : 0, y: 0, z: 1 });
+    }
+    const s = detectSleep(t0, t0 + 9.2 * 3600, hr, [], g);
+    expect(s).toHaveLength(1);
+    expect(s[0].isNap).toBe(false);
+    // Ends within 10 min of the real wake (2 h + 6 h), not 40 min later.
+    expect(Math.abs(s[0].end - (t0 + 8 * 3600))).toBeLessThanOrEqual(600);
+    const doze = detectSleep(t0 + 6 * 3600, t0 + 9.2 * 3600, hr, [], g);
+    expect(doze.every((x) => x.isNap)).toBe(true);
   });
 });
 

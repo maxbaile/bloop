@@ -58,14 +58,16 @@ export function analyzeDay(input: DayInput): DayResult {
   // Every R-R consumer (sleep HRV, stress, respiration) gets HR-anchored intervals only.
   const rr = anchorRR(input.rr, input.hr);
 
-  // Sleep: sessions that end inside this day and are complete (not cut by the window edge).
+  // Sleep: sessions that end inside this day and are over: 15 min of data after their end, so a
+  // night is never "analysed" while its owner may still be asleep.
+  const lastData = input.hr.length ? Math.min(until, input.hr[input.hr.length - 1].ts) : until;
   const sessions = detectSleep(
     winFrom,
     until,
     window(input.hr, winFrom, until),
     window(rr, winFrom, until),
     window(input.gravity, winFrom, until),
-  ).filter((s) => s.end >= dayStart && s.end < until - 120);
+  ).filter((s) => s.end >= dayStart && s.end <= lastData - 900);
 
   const nights = sessions.filter((s) => !s.isNap);
   const main = nights.reduce<SleepSession | null>((b, s) => (!b || s.asleep > b.asleep ? s : b), null);

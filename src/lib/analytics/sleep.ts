@@ -4,7 +4,9 @@
  * 1. Wake/sleep spine: actigraphy. A sample is "still" when the gravity vector moves < 0.01 g.
  *    An epoch is sleep-like when ≥ 70 % of the surrounding 15 min is still.
  * 2. Sessions: sleep-like runs, bridging brief awakenings (≤ 15 min), broken by data gaps
- *    (> 20 min). ≥ 60 min = night, 20–60 min = nap. HR-confirmed against the day's median.
+ *    (> 20 min). HR-confirmed against the day's median. Lying still awake in bed (phone in hand,
+ *    before sleep or after waking) is still for the accelerometer: 5-min blocks at the edges whose
+ *    HR sits well above the session's sleeping HR are trimmed off. ≥ 3 h = night, else nap.
  * 3. Staging per 30 s epoch, from session-relative percentiles of 5-min HR, RMSSD and HR
  *    variability plus movement (deep = still + high vagal tone + low HR; REM = still +
  *    activated / irregular HR; wake = moving + activated). Then majority smoothing and
@@ -23,10 +25,12 @@ const STILL_WIN = 30; // epochs (15 min)
 const STILL_FRAC = 0.7;
 const BRIDGE = 30; // epochs (15 min) of wake bridged inside a session
 const GAP = 20 * 60; // s: data gap that breaks a session
-const MIN_NIGHT = 60; // min
+const MIN_NIGHT = 180; // min in bed: a shorter session is a nap (a 47-min doze before bed was taken for the night)
+const EDGE_BLOCK = 10; // epochs (5 min) tested at the session edges
+const AWAKE_HR = 1.2; // edge block HR above 120 % of the sleeping HR (and +10 bpm): awake in bed
 const MIN_NAP = 20; // min
 
-type Epoch = {
+export type Epoch = {
   ts: number;
   hasData: boolean;
   still: number; // fraction of gravity samples that were still, NaN without gravity
@@ -90,7 +94,7 @@ function sleepLike(ep: Epoch[]): boolean[] {
   return out;
 }
 
-type Run = { a: number; b: number }; // epoch indices, inclusive a, exclusive b
+export type Run = { a: number; b: number }; // epoch indices, inclusive a, exclusive b
 
 function findRuns(ep: Epoch[], like: boolean[]): Run[] {
   const runs: Run[] = [];
@@ -285,7 +289,8 @@ export function detectSleep(
   const dayMedianHr = hr.length >= 30 ? medianInt(hr.map((s) => s.bpm)) : null;
 
   const sessions: SleepSession[] = [];
-  for (const run of findRuns(ep, like)) {
+  for (const raw of findRuns(ep, like)) {
+    const run = trimAwakeEdges(ep, raw);
     const minutes = ((run.b - run.a) * EPOCH) / 60;
     if (minutes < MIN_NAP) continue;
     const sub = ep.slice(run.a, run.b);
@@ -324,3 +329,25 @@ export function detectSleep(
 }
 
 const valid = (xs: number[]) => xs.filter((v) => !Number.isNaN(v));
+
+/** Mean HR of epochs [a, b), NaN without HR. */
+function blockHr(ep: Epoch[], a: number, b: number): number {
+  const v = valid(ep.slice(a, b).map((e) => e.hr));
+  return v.length ? mean(v)! : NaN;
+}
+
+/**
+ * Remove 5-min blocks at either end of a run while their HR is clearly above the run's sleeping
+ * HR (median epoch HR): awake but still, e.g. scrolling in bed. Measured on a real morning: HR
+ * 74–85 for 40 min after waking at ~10:20 against 58–64 asleep, with no movement.
+ */
+export function trimAwakeEdges(ep: Epoch[], run: Run): Run {
+  const hrs = valid(ep.slice(run.a, run.b).map((e) => e.hr));
+  if (hrs.length < 2 * EDGE_BLOCK) return run;
+  const ref = median(hrs)!;
+  const limit = Math.max(ref * AWAKE_HR, ref + 10);
+  let { a, b } = run;
+  while (b - a > 2 * EDGE_BLOCK && blockHr(ep, b - EDGE_BLOCK, b) > limit) b -= EDGE_BLOCK;
+  while (b - a > 2 * EDGE_BLOCK && blockHr(ep, a, a + EDGE_BLOCK) > limit) a += EDGE_BLOCK;
+  return { a, b };
+}

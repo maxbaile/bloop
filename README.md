@@ -56,7 +56,7 @@ Flux : bracelet → `WhoopBle` (octets base64) → `Reassembler` → `parseFrame
 
 | Score | Méthode |
 |---|---|
-| Sommeil | Actigraphie (immobilité du vecteur gravité) + confirmation FC ; phases par percentiles FC / RMSSD / mouvement |
+| Sommeil | Actigraphie (immobilité du vecteur gravité) + confirmation FC ; éveil immobile au lit (FC > 120 % de la FC de sommeil) retiré en début et fin de nuit ; nuit ≥ 3 h, sinon sieste ; une nuit n'est analysée que 15 min après sa fin ; phases par percentiles FC / RMSSD / mouvement |
 | Performance sommeil | Sommeil obtenu ÷ besoin (base + dette + effort de la veille) |
 | Recovery | z-scores vs ta base 30 j : VFC 60 %, FC repos 20 %, sommeil 15 % → logistique 0–100. Calibrage 4 nuits |
 | Strain | TRIMP d'Edwards sur %FC de réserve (+ activité légère), échelle log 0–21 |
@@ -78,8 +78,12 @@ même si le téléphone est loin ou l'app fermée. Sur un vrai bracelet (41.17.4
 l'heure programmée et l'exécution se signale par l'événement 100 (fin de vibration) environ 24 s après.
 
 Tant que le téléphone reste connecté, Bloop surveille la FC dans la fenêtre choisie (15 à 45 min avant) : quand la FC
-médiane des 3 dernières minutes dépasse de 10 % le plancher de la dernière heure (sommeil léger, paradoxal, micro-éveil),
-il fait vibrer le bracelet tout de suite. L'alarme du bracelet reste en secours jusqu'à ce que tu ouvres l'app.
+médiane des 3 dernières minutes dépasse le plancher de la dernière heure de 8 bpm ou 15 % (sommeil léger, paradoxal,
+micro-éveil), il déplace l'alarme du bracelet à dans 20 s : c'est la vraie alarme, bien plus forte qu'un motif de
+vibration. Dès qu'elle a sonné (événement 100), l'heure prévue est reprogrammée en secours jusqu'à ce que tu ouvres l'app.
+
+En arrière-plan, iOS peut retenir les minuteurs JavaScript très longtemps (un délai de 3 s a duré 42 min une nuit) :
+tout ce qui touche au réveil est déclenché par le flux de battements et les événements du bracelet, pas par un minuteur.
 
 SpO₂, température cutanée et fréquence respiratoire arrivent en valeurs ADC brutes. Leur conversion n'est pas publique,
 donc elles sont décodées mais pas encore affichées.

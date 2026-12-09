@@ -5,7 +5,8 @@
  * is asleep, out of range or Bloop is killed. On top of that, while the phone stays connected,
  * Bloop watches live heart rate in the wake window before it: a rise from the night's floor marks
  * light sleep / REM / a brief arousal, the easiest moments to wake, and Bloop buzzes the strap
- * right then. The firmware alarm stays set at the wake time as a backup until the app is opened.
+ * right then by moving the firmware alarm to now; once it has rung, the planned wake time is stored
+ * again as a backup until the app is opened.
  */
 import type { HRSample } from '@/lib/analytics/types';
 
@@ -39,8 +40,8 @@ export function nextWake(s: AlarmSettings, now = new Date()): number | null {
 
 /**
  * Inside the wake window, is now a good moment to wake? True when the last 3 minutes of heart
- * rate sit clearly above the night's floor (10th percentile of the last hour): light sleep, REM
- * or a micro-arousal rather than deep sleep.
+ * rate sit clearly above the night's floor (10th percentile of the last hour), by 8 bpm or 15 %:
+ * light sleep, REM or a micro-arousal rather than deep sleep. (+5 bpm fired on ordinary noise.)
  */
 export function goodMomentToWake(samples: HRSample[], now: number): boolean {
   const hour = samples.filter((s) => s.ts > now - 3600 && s.ts <= now).map((s) => s.bpm);
@@ -49,7 +50,7 @@ export function goodMomentToWake(samples: HRSample[], now: number): boolean {
   const sorted = [...hour].sort((a, b) => a - b);
   const floor = sorted[Math.floor(sorted.length * 0.1)];
   const recentMedian = [...recent].sort((a, b) => a - b)[recent.length >> 1];
-  return recentMedian >= floor * 1.1 && recentMedian >= floor + 5;
+  return recentMedian >= floor + Math.max(8, floor * 0.15);
 }
 
 export const formatAlarm = (s: Pick<AlarmSettings, 'hour' | 'minute'>) =>
