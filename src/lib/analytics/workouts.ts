@@ -2,11 +2,12 @@
  * Retroactive activity detection: sustained bouts where, minute after minute, the mean HR stays
  * above RHR + 40 % of heart-rate reserve AND the wrist moves, for ≥ 15 min (gaps < 3 min merged).
  * The motion check is what keeps driving out: road vibration and a still arm push the optical HR
- * up for long stretches (seen on a real drive: ~115 bpm reported, no movement). The cost is
- * that a very still effort (some cycling) can be missed; Live tracks those by hand.
+ * up for long stretches (seen on a real drive: ~115 bpm reported, no movement). Steering moves
+ * the wrist too, so a bout must also show its HR falling when the wrist stops (followsMovement).
+ * The cost is that a very still effort (some cycling) can be missed; Live tracks those by hand.
  */
 import { calories, strain, zoneSeconds } from './strain';
-import { max, mean, window } from './stats';
+import { max, mean, median, window } from './stats';
 import type { GravitySample, HRSample, Profile, Workout } from './types';
 
 const MIN_BOUT = 15 * 60;
@@ -39,6 +40,7 @@ export function detectWorkouts(
 
   return active
     .filter(([a, b]) => b - a >= MIN_BOUT)
+    .filter(([a, b]) => followsMovement(hr, gravity, a, b))
     .map(([start, end]) => {
       const bout = window(hr, start, end);
       const bpm = bout.map((s) => s.bpm);
@@ -52,6 +54,24 @@ export function detectWorkouts(
         zones: zoneSeconds(bout, maxHr),
       };
     });
+}
+
+/**
+ * Effort HR drops within a minute of stopping. When the still minutes inside a bout keep the HR of
+ * the moving ones (within 8 bpm), the HR is not driven by the movement: a drive, where steering
+ * moves the wrist and the optical HR drifts up from vibration (seen on a real drive: still wrist,
+ * 110–146 bpm for ten minutes). Needs two still minutes to judge; a continuous walk is kept.
+ */
+function followsMovement(hr: HRSample[], gravity: GravitySample[], start: number, end: number): boolean {
+  const still: number[] = [];
+  const moved: number[] = [];
+  for (let t = start; t < end; t += 60) {
+    const bin = window(hr, t, t + 60);
+    if (bin.length < 20) continue;
+    (moving(gravity, t, t + 60) ? moved : still).push(mean(bin.map((s) => s.bpm))!);
+  }
+  if (still.length < 2 || moved.length === 0) return true;
+  return median(still)! < median(moved)! - 8;
 }
 
 /** Whether the wrist moved during [from, to): mean change between consecutive 1-s gravity samples. */

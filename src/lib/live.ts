@@ -25,7 +25,12 @@ export type Activity = {
 
 export type Live = { now: number; hr: number | null; trace: HRSample[]; activity: Activity | null };
 
+/** Longest tick gap still counted as tracked time; past it the gap was not measured. */
+const MAX_TICK_GAP = 5;
+
 let snap: Live = { now: 0, hr: null, trace: [], activity: null };
+/** Mode the snapshot was collected in: demo and strap samples never mix. */
+let snapMode: string | null = null;
 const listeners = new Set<() => void>();
 let timer: ReturnType<typeof setInterval> | null = null;
 
@@ -58,7 +63,15 @@ function emit() {
 function tick() {
   const now = nowSec();
   const s = getState();
-  const a = snap.activity;
+  if (snapMode !== s.mode) {
+    snap = { now: 0, hr: null, trace: [], activity: null };
+    snapMode = s.mode;
+  }
+  let a = snap.activity;
+  // The ticker was suspended (phone locked, app in background): nothing was measured in the gap,
+  // so it counts as a pause, or the duration would outgrow the samples strain and calories use.
+  const last = a ? Math.max(snap.now, a.start, a.samples.at(-1)?.ts ?? 0) : 0;
+  if (a && running(a) && now - last > MAX_TICK_GAP) a = { ...a, pausedSec: a.pausedSec + now - last - 1 };
   const hr = s.mode === 'demo' ? demoHr(now, a) : s.hr;
   const trace = snap.trace.filter((p) => p.ts > now - TRACE_SEC);
   // Demo: start with five minutes already drawn, as if the strap had been streaming.

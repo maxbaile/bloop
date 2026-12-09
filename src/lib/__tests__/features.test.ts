@@ -554,3 +554,25 @@ describe('awake stress reference and calories', () => {
     expect(still).toBeLessThan(moving / 2);
   });
 });
+
+describe('activity HR must follow movement', () => {
+  const day = 1_700_000_000 - (1_700_000_000 % 86400);
+  const build = (stillHr: number) => {
+    const hr: HRSample[] = [];
+    const gravity: { ts: number; x: number; y: number; z: number }[] = [];
+    for (let t = day; t < day + 3 * 3600; t++) {
+      const m = Math.floor((t - day) / 60);
+      const inBout = m >= 60 && m < 85;
+      const still = !inBout || m % 6 === 5; // a still minute every 6 inside the bout
+      hr.push({ ts: t, bpm: !inBout ? 70 : still ? stillHr : 125 });
+      gravity.push({ ts: t, x: still ? 0 : (t % 2) * 0.4, y: 0, z: 1 });
+    }
+    return detectWorkouts(hr, 53, 191, DEFAULT_PROFILE, gravity);
+  };
+  test('a drive: HR stays up while the wrist is still → no activity', () => {
+    expect(build(122)).toHaveLength(0);
+  });
+  test('an effort: HR drops in the pauses → kept', () => {
+    expect(build(108)).toHaveLength(1);
+  });
+});
