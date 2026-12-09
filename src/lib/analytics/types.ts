@@ -90,6 +90,10 @@ export type DayMetrics = {
   respRate?: number | null;
   /** Night median of the raw skin-temperature register; only its change vs baseline is meaningful. */
   skinRaw?: number | null;
+  /** Awake resting HR: 10th percentile of still, awake 5-min means (bpm). Absent on old rows. */
+  awakeRestHr?: number | null;
+  /** HR that stress 0 refers to that day: the awake resting baseline. Absent on old rows. */
+  stressRef?: number | null;
   /** Stress over the day in 5-min buckets (absent on rows computed before stress existed). */
   stress?: StressDay | null;
 };

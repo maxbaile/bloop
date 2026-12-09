@@ -11,12 +11,12 @@ import { anchorRR } from './hrv';
 import { detectSleep } from './sleep';
 import { calories, strain, zoneSeconds } from './strain';
 import { max, mean, percentile, window } from './stats';
-import { stressDay } from './stress';
-import { detectWorkouts } from './workouts';
+import { awakeRestingHr, stressDay } from './stress';
+import { detectWorkouts, movingByMinute } from './workouts';
 import type { DayMetrics, GravitySample, HRSample, Profile, RRSample, SkinSample, SleepSession, Workout } from './types';
 import { nightRespRate, nightSkinRaw } from './vitals';
 
-export type DayHistory = Pick<DayMetrics, 'day' | 'hrv' | 'restingHr' | 'strain' | 'sleepNeed' | 'sleepMinutes'>;
+export type DayHistory = Pick<DayMetrics, 'day' | 'hrv' | 'restingHr' | 'strain' | 'sleepNeed' | 'sleepMinutes' | 'awakeRestHr'>;
 
 export type DayInput = {
   day: string;
@@ -130,6 +130,23 @@ export function analyzeDay(input: DayInput): DayResult {
   const rhrForLoad =
     restingHr ?? (rhrBaseline ? Math.round(rhrBaseline.mean) : null) ?? Math.round(percentile(bpm, 5) ?? 60);
   const dayStrain = dayHr.length > 0 ? Math.round(strain(dayHr, rhrForLoad, maxHr) * 10) / 10 : null;
+  const dayGravity = window(input.gravity, dayStart, until);
+  const isMoving = movingByMinute(dayGravity, dayStart, until);
+
+  // Stress reference: the awake resting HR, averaged over recent days once there are three.
+  const awakeRestHr = awakeRestingHr(
+    dayHr,
+    dayGravity,
+    dayStart,
+    until,
+    plausible.map((s) => [s.start, s.end]),
+    rhrForLoad + 0.5 * (maxHr - rhrForLoad),
+  );
+  const pastAwake = history.map((h) => h.awakeRestHr).filter((v): v is number => v != null).slice(-14);
+  const stressRef =
+    pastAwake.length >= 3
+      ? Math.round(mean(pastAwake)!)
+      : (awakeRestHr ?? (restingHr ?? rhrBaseline?.mean ?? rhrForLoad) + 10);
 
   const metrics: DayMetrics = {
     day,
@@ -140,12 +157,14 @@ export function analyzeDay(input: DayInput): DayResult {
     sleepMinutes: main ? Math.round(main.asleep + napMinutes) : null,
     hrv,
     restingHr,
-    calories: Math.round(calories(dayHr, profile, rhrForLoad, maxHr, until - dayStart)),
+    calories: Math.round(calories(dayHr, profile, rhrForLoad, maxHr, until - dayStart, isMoving)),
     avgHr: bpm.length ? Math.round(mean(bpm)!) : null,
     maxHr: max(bpm),
     zones: zoneSeconds(dayHr, maxHr),
     baselineStatus: baselineStatus(hrvBaseline?.n ?? 0),
     nightsOfData,
+    awakeRestHr,
+    stressRef,
     respRate: main ? nightRespRate(window(rr, main.start, main.end), main.start, main.end) : null,
     skinRaw: main && input.skin ? nightSkinRaw(input.skin, main.start, main.end) : null,
     // Stress needs a resting reference from at least one night; without one it would be noise.
@@ -158,6 +177,7 @@ export function analyzeDay(input: DayInput): DayResult {
             rr: window(rr, dayStart, until),
             gravity: window(input.gravity, dayStart, until),
             restingHr: rhrBaseline?.mean ?? restingHr ?? rhrForLoad,
+            stressRef,
             baselineHrv: hrvBaseline?.mean ?? hrv,
             maxHr,
           })
@@ -167,6 +187,6 @@ export function analyzeDay(input: DayInput): DayResult {
   return {
     metrics,
     sleeps,
-    workouts: detectWorkouts(dayHr, rhrForLoad, maxHr, profile, window(input.gravity, dayStart, until)),
+    workouts: detectWorkouts(dayHr, rhrForLoad, maxHr, profile, dayGravity),
   };
 }

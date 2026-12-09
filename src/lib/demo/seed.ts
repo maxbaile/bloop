@@ -108,6 +108,7 @@ export async function seedDemo(db: DB, profile: Profile, onProgress?: (done: num
       strain: metrics.strain,
       sleepNeed: metrics.sleepNeed,
       sleepMinutes: metrics.sleepMinutes,
+      awakeRestHr: metrics.awakeRestHr ?? null,
     });
   }
   await kvSet(db, 'seededAt', now);

@@ -17,6 +17,8 @@ export function useLiveStress(): { value: number | null; hr: number | null; effo
   const profile = useApp((s) => s.profile);
   const { data } = useDay(todayKey());
   const rhr = data?.avg30.restingHr ?? data?.metrics?.restingHr ?? null;
+  // Stress 0 is the awake resting HR the engine settled on for today; sleeping RHR + 10 before.
+  const ref = data?.metrics?.stressRef ?? (rhr !== null ? rhr + 10 : null);
   const hrvBase = data?.avg30.hrv ?? data?.metrics?.hrv ?? null;
 
   if (mode === 'demo') {
@@ -24,6 +26,6 @@ export function useLiveStress(): { value: number | null; hr: number | null; effo
   }
   const maxHr = effectiveMaxHr(profile);
   const effort = hr !== null && rhr !== null && hr >= rhr + 0.5 * (maxHr - rhr);
-  const value = hr !== null && rhr !== null && !effort ? stressValue(hr, liveHrv, rhr, hrvBase) : null;
+  const value = hr !== null && ref !== null && !effort ? stressValue(hr, liveHrv, ref, hrvBase) : null;
   return { value, hr, effort, baseline: rhr !== null };
 }

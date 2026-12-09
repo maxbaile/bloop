@@ -3,7 +3,7 @@ import { describe, expect, test } from 'bun:test';
 
 import { DEFAULT_ALARM, goodMomentToWake, nextWake, wakeToArm } from '@/lib/alarm';
 import { journalImpacts, type JournalAnswer } from '@/lib/analytics/journal';
-import { ACTIVITY, NO_DATA, stressDay, stressLevel, stressValue } from '@/lib/analytics/stress';
+import { ACTIVITY, awakeRestingHr, NO_DATA, stressDay, stressLevel, stressValue } from '@/lib/analytics/stress';
 import { DEFAULT_PROFILE, type HRSample, type SleepSession } from '@/lib/analytics/types';
 import { activityMessage, bedtimeFor, bedtimeMessage, morningMessage } from '@/lib/notifications/messages';
 import { setAlarmPayload } from '@/lib/protocol/commands';
@@ -17,7 +17,7 @@ import { detectWorkouts } from '@/lib/analytics/workouts';
 import { clockOf, lastStress, outlook, tonight, usualWake } from '@/lib/analytics/home-view';
 import { breakdownCounts, periodAverage, periodRange, rangeLabel, trendPoints } from '@/lib/analytics/trend-view';
 import { deviation, recoveryInsight } from '@/lib/analytics/recovery-view';
-import { zoneSeconds } from '@/lib/analytics/strain';
+import { calories, zoneSeconds } from '@/lib/analytics/strain';
 import { buildFrame } from '@/lib/protocol/framing';
 import { parseFrame } from '@/lib/protocol/parse';
 import { withSeq } from '@/lib/db/seq';
@@ -531,5 +531,26 @@ describe('activity and nap detection', () => {
     const kept = plausibleSleeps([s(53, false), s(90, true), s(75, true), s(62, true)], 53);
     expect(kept.map((x) => x.restingHr)).toEqual([53, 62]);
     expect(plausibleSleeps([s(90, true)], null).length).toBe(1);
+  });
+});
+
+describe('awake stress reference and calories', () => {
+  test('stress 0 is the awake resting HR: a calm evening at 90 bpm is not "high"', () => {
+    // Sleeping floor 53, still and awake at ~88–92 most of the evening.
+    const from = 0;
+    const hr = Array.from({ length: 3 * 3600 }, (_, i) => ({ ts: i, bpm: 88 + (i % 5) }));
+    const still = hr.map((h) => ({ ts: h.ts, x: 0, y: 0, z: 1 }));
+    const ref = awakeRestingHr(hr, still, from, 3 * 3600, [], 53 + 0.5 * (191 - 53));
+    expect(ref).toBe(90); // every 5-min mean of 88–92
+    const day = stressDay({ from, to: 3 * 3600, hr, rr: [], gravity: still, restingHr: 53, stressRef: ref!, baselineHrv: null, maxHr: 191 });
+    expect(day.high).toBe(0);
+    const old = stressDay({ from, to: 3 * 3600, hr, rr: [], gravity: still, restingHr: 53, baselineHrv: null, maxHr: 191 });
+    expect(old.high).toBeGreaterThan(0);
+  });
+  test('a high HR with a still wrist is billed at rest, not as exercise', () => {
+    const hr = Array.from({ length: 3600 }, (_, i) => ({ ts: i, bpm: 115 }));
+    const moving = calories(hr, DEFAULT_PROFILE, 53, 191, 3600);
+    const still = calories(hr, DEFAULT_PROFILE, 53, 191, 3600, () => false);
+    expect(still).toBeLessThan(moving / 2);
   });
 });

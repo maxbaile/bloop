@@ -48,7 +48,7 @@ export function detectWorkouts(
         avgHr: Math.round(mean(bpm)!),
         maxHr: max(bpm)!,
         strain: Math.round(strain(bout, restingHr, maxHr) * 10) / 10,
-        calories: Math.round(calories(bout, profile, restingHr, maxHr, end - start)),
+        calories: Math.round(calories(bout, profile, restingHr, maxHr, end - start, movingByMinute(gravity, start, end))),
         zones: zoneSeconds(bout, maxHr),
       };
     });
@@ -66,4 +66,11 @@ export function moving(gravity: GravitySample[], from: number, to: number): bool
     n++;
   }
   return n >= 10 && sum / n > MOVING_G;
+}
+
+/** Predicate: did the wrist move during the minute containing `ts`? Computed once per minute. */
+export function movingByMinute(gravity: GravitySample[], from: number, to: number): (ts: number) => boolean {
+  const moved = new Set<number>();
+  for (let t = from - (from % 60); t < to; t += 60) if (moving(gravity, t, t + 60)) moved.add(t);
+  return (ts) => moved.has(ts - (ts % 60));
 }

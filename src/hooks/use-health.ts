@@ -17,7 +17,12 @@ export type Health = {
   hasNight: boolean;
 };
 
-const KEYS: VitalKey[] = ['restingHr', 'hrv', 'respRate', 'skinTemp'];
+/**
+ * Skin temperature is left out: on a real strap its raw value jumps between two levels within
+ * minutes (a gain or contact mode, ~8 °C apart at the assumed scale), so no °C deviation from it
+ * can be trusted until the sensor is understood.
+ */
+const KEYS: VitalKey[] = ['restingHr', 'hrv', 'respRate'];
 
 const pick = (m: DayMetrics | undefined, k: VitalKey): number | null =>
   !m ? null : k === 'skinTemp' ? (m.skinRaw ?? null) : k === 'respRate' ? (m.respRate ?? null) : m[k];

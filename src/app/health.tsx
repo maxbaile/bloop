@@ -67,7 +67,7 @@ export default function HealthScreen() {
         <SpO2Tile width={tileW} />
         <VitalTile status={v('restingHr')} k="restingHr" width={tileW} day={day} />
         <VitalTile status={v('hrv')} k="hrv" width={tileW} day={day} />
-        <VitalTile status={v('skinTemp')} k="skinTemp" width={tileW} day={day} />
+        <SkinTile width={tileW} />
       </View>
 
       <View style={{ gap: S.sm }}>
@@ -192,6 +192,17 @@ function VitalTile({ status, k, width, day }: { status: VitalStatus | undefined;
       <TileHead icon={meta.icon} label={meta.label} />
       <Value text={value === null ? '—' : f(value)} unit={meta.unit} color={kind === 'out' ? OUT : C.text} />
       <Chip kind={value === null ? 'none' : kind}>{chip}</Chip>
+    </TileBox>
+  );
+}
+
+/** The skin sensor's raw value switches between two levels at night: no trustworthy °C yet. */
+function SkinTile({ width }: { width: number }) {
+  return (
+    <TileBox width={width}>
+      <TileHead icon="thermometer.medium" label="Temp. cutanée" />
+      <Value text="—" unit="°C" />
+      <Chip kind="none">Capteur pas encore calibré</Chip>
     </TileBox>
   );
 }

@@ -89,6 +89,9 @@ export function calories(
   restingHr: number,
   maxHr: number,
   windowSeconds: number,
+  /** When given, effort is billed only in seconds where the wrist moves (a still arm at a high HR
+   * is driving, stress or sensor noise, not exercise: Keytel would bill it as running). */
+  moving?: (ts: number) => boolean,
 ): number {
   const bmrPerSec = bmrKcalPerDay(p) / 86400;
   const activeFrom = restingHr + 0.3 * (maxHr - restingHr);
@@ -98,7 +101,8 @@ export function calories(
   for (let i = 0; i < hr.length; i++) {
     covered += dts[i];
     const rest = bmrPerSec * dts[i];
-    kcal += hr[i].bpm >= activeFrom ? Math.max(rest, (keytelKcalPerMin(hr[i].bpm, p) / 60) * dts[i]) : rest;
+    const effort = hr[i].bpm >= activeFrom && (!moving || moving(hr[i].ts));
+    kcal += effort ? Math.max(rest, (keytelKcalPerMin(hr[i].bpm, p) / 60) * dts[i]) : rest;
   }
   return kcal + Math.max(0, windowSeconds - covered) * bmrPerSec;
 }
