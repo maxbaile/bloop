@@ -1,0 +1,152 @@
+/**
+ * Live heart rate shared by every screen that shows it (Live tab, health monitor), plus the
+ * activity being tracked. One 1 s ticker samples the strap's smoothed HR (or the demo signal)
+ * into a 5-min trace and, while an activity runs, into its samples. The ticker keeps going
+ * while an activity runs even if no screen is watching, so switching tabs loses nothing.
+ */
+import { useSyncExternalStore } from 'react';
+
+import { calories, strain } from '@/lib/analytics/strain';
+import type { HRSample, Profile } from '@/lib/analytics/types';
+import { getState } from '@/lib/store';
+
+const TRACE_SEC = 300;
+
+export type Activity = {
+  start: number;
+  /** Set while paused. */
+  pausedAt: number | null;
+  /** Seconds spent paused before the current pause. */
+  pausedSec: number;
+  /** Set once finished. */
+  end: number | null;
+  samples: HRSample[];
+};
+
+export type Live = { now: number; hr: number | null; trace: HRSample[]; activity: Activity | null };
+
+let snap: Live = { now: 0, hr: null, trace: [], activity: null };
+const listeners = new Set<() => void>();
+let timer: ReturnType<typeof setInterval> | null = null;
+
+const nowSec = () => Math.floor(Date.now() / 1000);
+const running = (a: Activity | null) => !!a && a.end === null && a.pausedAt === null;
+
+/** Active time, pauses excluded. */
+export function activeSeconds(a: Activity, now: number): number {
+  const until = a.end ?? now;
+  const pausedNow = a.pausedAt !== null ? until - a.pausedAt : 0;
+  return Math.max(0, until - a.start - a.pausedSec - pausedNow);
+}
+
+/** Demo signal: a breathing resting rate, or a session that warms up, rolls and surges. */
+function demoHr(t: number, a: Activity | null): number {
+  const noise = Math.random() - 0.5;
+  if (a && running(a)) {
+    const e = activeSeconds(a, t);
+    const effort = 132 + 14 * Math.sin(e / 70) + (e % 300 > 230 ? 22 : 0);
+    const warm = 1 - Math.exp(-e / 45);
+    return Math.round(66 + (effort - 66) * warm + noise * 3);
+  }
+  return Math.round(62 + 2 * Math.sin(t / 11) + 2.5 * Math.sin(t / 53) + noise);
+}
+
+function emit() {
+  for (const l of listeners) l();
+}
+
+function tick() {
+  const now = nowSec();
+  const s = getState();
+  const a = snap.activity;
+  const hr = s.mode === 'demo' ? demoHr(now, a) : s.hr;
+  const trace = snap.trace.filter((p) => p.ts > now - TRACE_SEC);
+  // Demo: start with five minutes already drawn, as if the strap had been streaming.
+  if (s.mode === 'demo' && !trace.length) for (let t = now - TRACE_SEC + 1; t < now; t++) trace.push({ ts: t, bpm: demoHr(t, null) });
+  if (hr != null) trace.push({ ts: now, bpm: hr });
+  let activity = a;
+  if (a && running(a) && hr != null) {
+    a.samples.push({ ts: now, bpm: hr });
+    activity = { ...a };
+  }
+  snap = { now, hr, trace, activity };
+  emit();
+  if (!listeners.size && !running(activity) && timer) {
+    clearInterval(timer);
+    timer = null;
+  }
+}
+
+function ensureTicker() {
+  if (timer) return;
+  timer = setInterval(tick, 1000);
+  setTimeout(tick, 0);
+}
+
+function subscribe(l: () => void) {
+  listeners.add(l);
+  ensureTicker();
+  return () => {
+    listeners.delete(l);
+  };
+}
+
+function setActivity(activity: Activity | null) {
+  snap = { ...snap, activity };
+  emit();
+}
+
+export function useLive(): Live {
+  return useSyncExternalStore(subscribe, () => snap);
+}
+
+export function startActivity() {
+  setActivity({ start: nowSec(), pausedAt: null, pausedSec: 0, end: null, samples: [] });
+  ensureTicker();
+}
+
+export function togglePause() {
+  const a = snap.activity;
+  if (!a || a.end !== null) return;
+  const now = nowSec();
+  setActivity(
+    a.pausedAt === null ? { ...a, pausedAt: now } : { ...a, pausedAt: null, pausedSec: a.pausedSec + now - a.pausedAt },
+  );
+}
+
+export function endActivity() {
+  const a = snap.activity;
+  if (!a || a.end !== null) return;
+  setActivity({ ...a, end: nowSec() });
+}
+
+export function closeActivity() {
+  setActivity(null);
+}
+
+export type ActivityStats = { seconds: number; strain: number; avgHr: number | null; maxHr: number | null; calories: number };
+
+export function activityStats(a: Activity, now: number, profile: Profile, restingHr: number, maxHr: number): ActivityStats {
+  const s = a.samples;
+  let sum = 0;
+  let top = 0;
+  for (const p of s) {
+    sum += p.bpm;
+    if (p.bpm > top) top = p.bpm;
+  }
+  return {
+    seconds: activeSeconds(a, now),
+    strain: s.length > 1 ? strain(s, restingHr, maxHr) : 0,
+    avgHr: s.length ? Math.round(sum / s.length) : null,
+    maxHr: s.length ? top : null,
+    // One sample a second, so the window is the sample count; pause gaps are not billed.
+    calories: s.length > 1 ? Math.round(calories(s, profile, restingHr, maxHr, s.length)) : 0,
+  };
+}
+
+/** Zone 0–5 by % of max HR (50/60/70/80/90), as WHOOP's live view. */
+export function hrZone(hr: number | null, maxHr: number): number {
+  if (!hr) return 0;
+  const p = hr / maxHr;
+  return p >= 0.9 ? 5 : p >= 0.8 ? 4 : p >= 0.7 ? 3 : p >= 0.6 ? 2 : p >= 0.5 ? 1 : 0;
+}
