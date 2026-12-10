@@ -8,8 +8,11 @@ import { ACTIVITY, STRESS_BUCKET_S, stressLevel, type StressDay, type StressLeve
 export type LevelMinutes = Record<StressLevel, number>;
 export type Breakdown = { total: LevelMinutes; nonActivity: LevelMinutes; sleep: LevelMinutes };
 export type Span = { start: number; end: number };
-/** One 5-min bucket of the curve; `v` null = no value (not worn, not synced, or activity). */
-export type CurvePoint = { ts: number; v: number | null };
+/**
+ * One 5-min bucket of the curve; `v` null = no value (not worn, not synced, or activity).
+ * `moving`: the bucket has no value because the wearer was moving, not because data is missing.
+ */
+export type CurvePoint = { ts: number; v: number | null; moving?: boolean };
 
 const BUCKET_MIN = STRESS_BUCKET_S / 60;
 const zero = (): LevelMinutes => ({ low: 0, medium: 0, high: 0 });
@@ -53,17 +56,76 @@ export function curve(days: { start: number; stress: StressDay | null | undefine
   const pts: CurvePoint[] = [];
   for (let ts = Math.floor(from / STRESS_BUCKET_S) * STRESS_BUCKET_S; ts < to; ts += STRESS_BUCKET_S) {
     let v: number | null = null;
+    let moving = false;
     for (const d of days) {
       const i = Math.floor((ts - d.start) / STRESS_BUCKET_S);
       const s = d.stress?.series;
       if (s && i >= 0 && i < s.length) {
         v = s[i] >= 0 ? s[i] : null;
+        if (s[i] === ACTIVITY) moving = true;
         break;
       }
     }
-    pts.push({ ts, v });
+    pts.push(moving ? { ts, v, moving } : { ts, v });
   }
   return pts;
+}
+
+/** Extra time to load before a chart's window, so the line can cross movement at its left edge. */
+export const CURVE_MARGIN_S = 3600;
+
+/** Movement up to this long between two scored buckets is drawn across, as if measured. */
+export const BRIDGE_S = 15 * 60;
+
+/**
+ * A piece of the drawn line. `measured`: scored buckets, with short movement interpolated in (a
+ * single point is a lone bucket between gaps, drawn as a dot). `moving`: a link across longer
+ * movement that is not a detected workout, from the last scored bucket to the next one.
+ */
+export type CurveRun = { kind: 'measured' | 'moving'; points: { ts: number; v: number }[] };
+
+/**
+ * How to draw the curve so that holes mean something. Stress is not scored while the wrist moves
+ * (the heart beats faster for a reason that is not stress), and the engine leaves those buckets
+ * empty. Inside a detected workout the chart shows a band, so the line stops there. Outside one,
+ * the movement is fidgeting, a few steps or getting up: a hole would read as missing data. The
+ * line crosses it, straight when short (5-min resolution, within noise), as a `moving` link when
+ * longer. Missing data (strap off, not synced) always breaks the line.
+ */
+export function curveRuns(points: CurvePoint[], workouts: Span[]): CurveRun[] {
+  const runs: CurveRun[] = [];
+  let cur: { ts: number; v: number }[] = [];
+  const close = () => {
+    if (cur.length) runs.push({ kind: 'measured', points: cur });
+    cur = [];
+  };
+  const inWorkout = (ts: number) => workouts.some((w) => ts < w.end && ts + STRESS_BUCKET_S > w.start);
+  let i = 0;
+  while (i < points.length) {
+    const v = points[i].v;
+    if (v !== null) {
+      cur.push({ ts: points[i].ts, v });
+      i++;
+      continue;
+    }
+    let j = i;
+    while (j < points.length && points[j].v === null) j++;
+    const prev = cur.at(-1);
+    const next = points[j];
+    const crossable =
+      prev && next?.v != null && points.slice(i, j).every((p) => p.moving && !inWorkout(p.ts));
+    if (!crossable) close();
+    else if ((j - i) * STRESS_BUCKET_S <= BRIDGE_S) {
+      const n = j - i + 1;
+      for (let k = i; k < j; k++) cur.push({ ts: points[k].ts, v: prev.v + ((next.v! - prev.v) * (k - i + 1)) / n });
+    } else {
+      close();
+      runs.push({ kind: 'moving', points: [prev, { ts: next.ts, v: next.v! }] });
+    }
+    i = j;
+  }
+  close();
+  return runs;
 }
 
 export type Summary = {

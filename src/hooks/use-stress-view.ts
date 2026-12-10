@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 
 import type { Breakdown, CurvePoint, Span, Summary } from '@/lib/analytics/stress-view';
-import { breakdown, curve, summary, typical } from '@/lib/analytics/stress-view';
+import { breakdown, curve, CURVE_MARGIN_S, summary, typical } from '@/lib/analytics/stress-view';
 import type { StressDay } from '@/lib/analytics/stress';
 import { addDays, dayBounds, parseDayKey, todayKey, weekdayName } from '@/lib/dates';
 import { currentDb } from '@/lib/data/repo';
@@ -39,7 +39,7 @@ export function useStressView(day: string): StressView | null {
       const [days, sleeps, workouts] = await Promise.all([
         loadDays(db, first, day),
         loadSleeps(db, first, addDays(day, 1)),
-        loadWorkouts(db, addDays(day, -1), day),
+        loadWorkouts(db, addDays(day, -2), day),
       ]);
       const [dayStart, dayEnd] = dayBounds(day);
       const to = day === todayKey() ? Math.min(dayEnd, Date.now() / 1000) : dayEnd;
@@ -64,19 +64,17 @@ export function useStressView(day: string): StressView | null {
       const bands: Band[] = [
         ...sleeps.map((s) => ({ start: s.start, end: s.end, kind: 'sleep' as const })),
         ...workouts.map((w) => ({ start: w.start, end: w.end, kind: 'workout' as const })),
-      ].filter((b) => b.end > from && b.start < to);
+      ].filter((b) => b.end > from - CURVE_MARGIN_S && b.start < to);
 
       if (!alive) return;
       setView({
         stress,
         from,
         to,
+        // From a bit before the window: the line enters from the left edge.
         points: curve(
-          [
-            { start: dayBounds(addDays(day, -1))[0], stress: byDay.get(addDays(day, -1)) },
-            { start: dayStart, stress },
-          ],
-          from,
+          [-2, -1, 0].map((n) => ({ start: dayBounds(addDays(day, n))[0], stress: byDay.get(addDays(day, n)) })),
+          from - CURVE_MARGIN_S,
           to,
         ),
         bands,
