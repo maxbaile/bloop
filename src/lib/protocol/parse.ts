@@ -39,12 +39,6 @@ export type Parsed =
       rr: number[];
       /** Gravity vector in g (biometric layouts only). */
       gravity?: [number, number, number];
-      /**
-       * Second accelerometer triplet of the biometric layout (@56/60/64, g). Its meaning is not
-       * documented (another filter of the same sensor, or the instantaneous sample); kept to find out
-       * whether it carries the motion the low-passed gravity smooths away (walking vs driving).
-       */
-      gravity2?: [number, number, number];
       /** 0 = off-wrist (biometric layouts only). */
       skinContact?: number;
       /** Raw ADC channels; conversion to %/°C/brpm is not public, kept for future calibration. */
@@ -133,12 +127,8 @@ export function parseFrame(full: Uint8Array): Parsed | null {
         const gy = f32(frame, 44);
         const gz = f32(frame, 48);
         if (gx !== undefined && gy !== undefined && gz !== undefined) rec.gravity = [gx, gy, gz];
-        const ax = f32(frame, 56);
-        const ay = f32(frame, 60);
-        const az = f32(frame, 64);
-        if (ax !== undefined && ay !== undefined && az !== undefined && [ax, ay, az].every((v) => Number.isFinite(v) && Math.abs(v) <= 16)) {
-          rec.gravity2 = [ax, ay, az];
-        }
+        // @56/60/64 hold a second triplet, but it is a byte-for-byte copy of the gravity above (max
+        // difference 0 over 69,200 s of real data): not read.
         rec.skinContact = u8(frame, 55);
         const spo2Red = u16(frame, 68);
         if (spo2Red !== undefined) {

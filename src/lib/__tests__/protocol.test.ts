@@ -104,8 +104,9 @@ describe('parse', () => {
     expect(p.hr).toBe(58);
     expect(p.rr).toEqual([1040, 1024]);
     expect(p.gravity?.[2]).toBeCloseTo(0.98, 5);
-    expect(p.gravity2?.[2]).toBeCloseTo(1.3, 5);
-    expect(toBatch([p]).gravity2?.[0]).toMatchObject({ ts: 1_765_000_000, x: 0, y: 0 });
+    // The triplet at @56/60/64 duplicates gravity on real straps: it is neither parsed nor stored.
+    expect('gravity2' in p).toBe(false);
+    expect(Object.keys(toBatch([p]))).not.toContain('gravity2');
   });
 
   test('standard 0x2A37 HR with RR', () => {
