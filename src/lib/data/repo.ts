@@ -62,13 +62,13 @@ export async function saveSetting<K extends keyof Settings>(key: K, value: Setti
   await kvSet(await settingsDb(), key, value);
 }
 
-/** Bump when the demo gains data (2: stress + journal, 3: night vitals). */
-const DEMO_SEED_VERSION = 3;
+/** Bump when the demo gains data (2: stress + journal, 3: night vitals, 4: workouts swing the wrist like a walk). */
+const DEMO_SEED_VERSION = 4;
 
 let recomputing: Promise<void> | null = null;
 
-/** Bump when the engine gains a metric that past days should get (2: night vitals, 3: HR-anchored R-R, 4: beat continuity, 5: awake-in-bed edges, 3-h night, 6: HR coverage required, 7: workouts need motion, naps need a resting HR, 8: awake stress reference, calories billed on motion, 9: activity HR must drop when the wrist stops, 10: fidgeting is not activity for stress, 11: sleep stages from a model fitted on PSG). */
-const ANALYTICS_VERSION = 11;
+/** Bump when the engine gains a metric that past days should get (2: night vitals, 3: HR-anchored R-R, 4: beat continuity, 5: awake-in-bed edges, 3-h night, 6: HR coverage required, 7: workouts need motion, naps need a resting HR, 8: awake stress reference, calories billed on motion, 9: activity HR must drop when the wrist stops, 10: fidgeting is not activity for stress, 11: sleep stages from a model fitted on PSG, 12: activities and calories from walking minutes, not a moving wrist). */
+const ANALYTICS_VERSION = 12;
 
 /** Recompute the last 30 days once after an engine upgrade, else from `fallbackDay`. */
 export async function recomputeAfterUpgrade(fallbackDay: string) {
