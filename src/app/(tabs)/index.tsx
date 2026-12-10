@@ -1,27 +1,30 @@
 import * as Haptics from 'expo-haptics';
 import { router } from 'expo-router';
 import type { SFSymbol } from 'expo-symbols';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { ActionSheetIOS, Alert, Platform, Pressable, Text, useWindowDimensions, View } from 'react-native';
 import { GestureDetector, usePanGesture } from 'react-native-gesture-handler';
+import Animated, { cancelAnimation, Easing, useAnimatedStyle, useSharedValue, withRepeat, withTiming } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { caps, openTrend, Trend } from '@/components/panel';
 import { Ring } from '@/components/ring';
 import { StrainRecoveryChart } from '@/components/strain-recovery-chart';
 import { STRESS_COLOR, STRESS_LABEL } from '@/components/stress';
-import { Body, Label, Num } from '@/components/text';
-import { Card, Icon, Pill, Screen, Tile } from '@/components/ui';
+import { Label } from '@/components/text';
+import { Icon, Pill, Screen, Tile } from '@/components/ui';
 import { useDay } from '@/hooks/use-day';
 import { useHealth } from '@/hooks/use-health';
+import { useLiveStress } from '@/hooks/use-live-stress';
 import { useNow } from '@/hooks/use-now';
 import { useSleepHabits } from '@/hooks/use-tonight';
 import { useUsual } from '@/hooks/use-usual';
 import { clockMinutes, clockOf, lastStress, outlook, tonight, type Tonight } from '@/lib/analytics/home-view';
 import { JOURNAL_QUESTIONS } from '@/lib/analytics/journal';
 import { strainTarget } from '@/lib/analytics/recovery';
-import { stressLevel } from '@/lib/analytics/stress';
+import { STRESS_BUCKET_S, stressLevel } from '@/lib/analytics/stress';
 import { addDays, ago, clock, dayBounds, dayTitle, hhmm, shortDay, todayKey } from '@/lib/dates';
+import { strap } from '@/lib/ble/client';
 import { useApp } from '@/lib/store';
 import { C, recoveryColor, S } from '@/theme';
 
@@ -109,8 +112,6 @@ export default function Home() {
       </GestureDetector>
 
       {m && m.baselineStatus === 'calibrating' && <CalibrationTile nights={Math.min(m.nightsOfData, 4)} />}
-
-      {isToday && <StrapStatus />}
 
       <View style={{ flexDirection: 'row', gap: S.md }}>
         <HealthTile day={day} onPress={() => open('/health')} />
@@ -237,14 +238,64 @@ function Header({ day, onPrev, onNext }: { day: string; onPrev: () => void; onNe
           </Label>
         </Pill>
       ) : (
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>
-          <Text style={{ color: battery != null && battery < 20 ? C.red : C.text2, fontSize: 13, fontWeight: '600', fontVariant: ['tabular-nums'] }}>
-            {battery != null ? `${battery}%` : '—'}
-          </Text>
-          <Icon name={charging ? 'battery.100.bolt' : 'battery.75'} size={16} color={C.text2} />
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+          <SyncButton />
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>
+            <Text style={{ color: battery != null && battery < 20 ? C.red : C.text2, fontSize: 13, fontWeight: '600', fontVariant: ['tabular-nums'] }}>
+              {battery != null ? `${battery}%` : '—'}
+            </Text>
+            <Icon name={charging ? 'battery.100.bolt' : 'battery.75'} size={16} color={C.text2} />
+          </View>
         </View>
       )}
     </View>
+  );
+}
+
+/** Top-bar sync status: static when synced, spinning while syncing, warning tint when the strap is unreachable. Tap to sync. */
+function SyncButton() {
+  const mode = useApp((s) => s.mode);
+  const conn = useApp((s) => s.conn);
+  const syncing = useApp((s) => s.syncing);
+  const lastSync = useApp((s) => s.lastSync);
+  const device = useApp((s) => s.device);
+  const pairingLost = useApp((s) => s.pairingLost);
+  const busy = !!syncing;
+  const rotation = useSharedValue(0);
+  useEffect(() => {
+    if (busy) {
+      rotation.value = 0;
+      rotation.value = withRepeat(withTiming(360, { duration: 1000, easing: Easing.linear }), -1, false);
+    } else {
+      cancelAnimation(rotation);
+      rotation.value = 0;
+    }
+  }, [busy, rotation]);
+  const spin = useAnimatedStyle(() => ({ transform: [{ rotate: `${rotation.value}deg` }] }));
+  if (mode !== 'strap') return null;
+
+  const bad = pairingLost || !device || (conn !== 'connected' && conn !== 'connecting');
+  const color = busy ? C.text : pairingLost ? C.red : bad ? C.yellow : C.text2;
+  let label: string;
+  if (pairingLost) label = 'Association à refaire';
+  else if (!device) label = 'Aucun bracelet associé';
+  else if (busy) label = 'Synchronisation en cours';
+  else if (conn === 'connected') label = lastSync ? `Synchronisé ${ago(lastSync)}` : 'Connecté, pas encore synchronisé';
+  else if (conn === 'connecting') label = 'Recherche du bracelet';
+  else label = lastSync ? `Hors ligne, dernière synchro ${ago(lastSync)}` : 'Hors ligne';
+
+  const press = () => {
+    Haptics.selectionAsync();
+    if (!device) router.push('/pair');
+    else if (conn === 'connected' && !busy) strap.syncNow();
+    else if (!busy) router.push('/live');
+  };
+  return (
+    <Pressable onPress={press} hitSlop={10} accessibilityRole="button" accessibilityLabel={label}>
+      <Animated.View style={spin}>
+        <Icon name={bad ? 'exclamationmark.arrow.triangle.2.circlepath' : 'arrow.triangle.2.circlepath'} size={16} color={color} />
+      </Animated.View>
+    </Pressable>
   );
 }
 
@@ -329,8 +380,20 @@ function HealthTile({ day, onPress }: { day: string; onPress: () => void }) {
 }
 
 function StressTile({ day, stress, onPress }: { day: string; stress: Parameters<typeof lastStress>[0]; onPress: () => void }) {
+  const isToday = day === todayKey();
+  // Same source as the stress screen: the live value when the strap streams, else the last stored point.
+  const live = useLiveStress();
   const last = lastStress(stress, dayBounds(day)[0]);
-  const shown = day === todayKey() ? last : stress?.avg != null ? { value: stress.avg, ts: null } : null;
+  const shown: { value: number; label: string } | null =
+    isToday && live.value !== null
+      ? { value: live.value, label: 'En direct' }
+      : isToday
+        ? last
+          ? { value: last.value, label: clock(last.ts + STRESS_BUCKET_S) }
+          : null
+        : stress?.avg != null
+          ? { value: stress.avg, label: 'Moyenne' }
+          : null;
   const level = shown ? stressLevel(shown.value) : null;
   const color = level ? STRESS_COLOR[level] : C.text3;
   return (
@@ -345,7 +408,7 @@ function StressTile({ day, stress, onPress }: { day: string; stress: Parameters<
           </View>
           <View style={{ flex: 1 }}>
             <Text style={[caps(10), { color, lineHeight: 14 }]}>{level ? STRESS_LABEL[level] : 'Pas de mesure'}</Text>
-            <Text style={{ color: C.text2, fontSize: 12 }}>{shown ? (shown.ts ? clock(shown.ts) : 'Moyenne') : 'Porte le bracelet'}</Text>
+            <Text style={{ color: C.text2, fontSize: 12 }}>{shown ? shown.label : 'Porte le bracelet'}</Text>
           </View>
         </View>
       </Tile>
@@ -378,7 +441,8 @@ function AddButton() {
       style={({ pressed }) => ({
         position: 'absolute',
         right: S.lg,
-        bottom: insets.bottom + 72,
+        // The tab bar floats over the content: clear it on every iPhone (its inset already counts the bar).
+        bottom: Math.max(insets.bottom, 96) + S.sm,
         width: 54,
         height: 54,
         borderRadius: 27,
@@ -570,73 +634,6 @@ function StatTile(p: {
     </Tile>
   );
 }
-
-function StrapStatus() {
-  const mode = useApp((s) => s.mode);
-  const conn = useApp((s) => s.conn);
-  const hr = useApp((s) => s.hr);
-  const syncing = useApp((s) => s.syncing);
-  const lastSync = useApp((s) => s.lastSync);
-  const lastRecords = useApp((s) => s.lastSyncRecords);
-  const recompute = useApp((s) => s.recompute);
-  const device = useApp((s) => s.device);
-  const pairingLost = useApp((s) => s.pairingLost);
-  if (mode !== 'strap') return null;
-
-  if (pairingLost) {
-    return (
-      <Card style={{ gap: S.xs, borderWidth: 1, borderColor: `${C.red}55` }}>
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: S.sm }}>
-          <Icon name="exclamationmark.triangle.fill" size={14} color={C.red} />
-          <Label color={C.text}>Association à refaire</Label>
-        </View>
-        <Body size={14} color={C.text2}>
-          Ton bracelet a été associé à un autre appareil. Va dans Réglages → Bluetooth, touche ⓘ à côté de « {device?.name ?? 'WHOOP'} » puis
-          « Oublier cet appareil ». Bloop se reconnectera tout seul.
-        </Body>
-      </Card>
-    );
-  }
-
-  let status: string;
-  if (!device) status = 'Aucun bracelet associé';
-  else if (syncing) status = `Synchronisation… ${syncing.records} enregistrements`;
-  else if (recompute) status = `Analyse… ${recompute.done}/${recompute.total} jours`;
-  else if (conn === 'connected')
-    status = lastSync
-      ? `Synchronisé ${ago(lastSync)}${lastRecords !== null ? ` · ${lastRecords} enreg.` : ''}`
-      : 'Connecté';
-  else if (conn === 'connecting') status = 'Recherche du bracelet…';
-  else if (conn === 'bluetoothOff') status = 'Bluetooth désactivé';
-  else if (conn === 'unavailable') status = 'Bluetooth indisponible (build de dev requis)';
-  else status = lastSync ? `Hors ligne · synchro ${ago(lastSync)}` : 'Hors ligne';
-
-  return (
-    <Card onPress={() => router.push(device ? '/live' : '/pair')} style={{ flexDirection: 'row', alignItems: 'center', gap: S.md }}>
-      <View
-        style={{
-          width: 10,
-          height: 10,
-          borderRadius: 5,
-          backgroundColor: conn === 'connected' ? C.green : conn === 'connecting' ? C.yellow : C.text3,
-        }}
-      />
-      <Body size={14} color={C.text2} style={{ flex: 1 }}>
-        {status}
-      </Body>
-      {conn === 'connected' && hr != null && (
-        <View style={{ flexDirection: 'row', alignItems: 'baseline', gap: 4 }}>
-          <Icon name="heart.fill" size={12} color={C.red} />
-          <Num size={22}>{hr}</Num>
-          <Label size={11} color={C.text2}>
-            bpm
-          </Label>
-        </View>
-      )}
-    </Card>
-  );
-}
-
 
 /** WHOOP's "You're Almost There!": the nights left before the Recovery, with a count chip. */
 function CalibrationTile({ nights }: { nights: number }) {
