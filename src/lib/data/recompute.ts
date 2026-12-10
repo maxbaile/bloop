@@ -4,9 +4,10 @@
  */
 import { analyzeDay, SLEEP_CONFIRM, type DayHistory } from '@/lib/analytics/engine';
 import { effectiveMaxHr } from '@/lib/analytics/strain';
-import type { DayMetrics, Profile } from '@/lib/analytics/types';
+import type { DayMetrics, Profile, SleepSession } from '@/lib/analytics/types';
 import { addDays, dayBounds, daysBetween } from '@/lib/dates';
-import { loadDays, loadStreams, saveDay, type DB } from '@/lib/db/database';
+import { eventTimes, loadDays, loadSleeps, loadStreams, saveDay, type DB } from '@/lib/db/database';
+import { EventNum } from '@/lib/protocol/parse';
 
 const HISTORY_DAYS = 30;
 const LOOKBACK = 12 * 3600;
@@ -34,13 +35,20 @@ export async function recomputeDays(
   profile: Profile,
   now = Math.floor(Date.now() / 1000),
   onProgress?: (done: number, total: number) => void,
+  /** Last moment the user was seen using the app (unix s): with the alarm, it closes the night. */
+  seenAwakeAt: number | null = null,
 ): Promise<void> {
   const keys = daysBetween(fromDay, toDay);
   for (let i = 0; i < keys.length; i++) {
     const day = keys[i];
     const [dayStart, dayEnd] = dayBounds(day);
     const prior = await loadDays(db, addDays(day, -HISTORY_DAYS), addDays(day, -1));
-    const streams = await loadStreams(db, dayStart - LOOKBACK, Math.min(dayEnd + SLEEP_CONFIRM, now));
+    const to = Math.min(dayEnd + SLEEP_CONFIRM, now);
+    const [streams, saved, alarms] = await Promise.all([
+      loadStreams(db, dayStart - LOOKBACK, to),
+      loadSleeps(db, day, day),
+      eventTimes(db, EventNum.ALARM_FIRED, dayStart - LOOKBACK, to),
+    ]);
     onProgress?.(i, keys.length);
     if (streams.hr.length === 0) continue;
 
@@ -53,6 +61,9 @@ export async function recomputeDays(
       profile,
       maxHr: effectiveMaxHr(profile, observedPeak(prior)),
       history: prior.map(toHistory),
+      previous: saved.map(({ day: _, ...s }): SleepSession => s),
+      alarms,
+      seenAwakeAt,
     });
     // Yield between days so the UI thread stays responsive during long recomputes.
     await new Promise((r) => setTimeout(r, 0));
