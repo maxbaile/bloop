@@ -8,6 +8,7 @@
 import { describe, expect, test } from 'bun:test';
 
 import { analyzeDay, ownedSleeps, sleepIsOver } from '@/lib/analytics/engine';
+import { trimAwakeEdges } from '@/lib/analytics/sleep';
 import { DEFAULT_PROFILE, type GravitySample, type HRSample, type SleepSession } from '@/lib/analytics/types';
 
 const D = 1_796_857_200; // a local midnight; only differences matter
@@ -168,5 +169,21 @@ describe('owned sleeps', () => {
   test('a shown sleep the data no longer supports is dropped', () => {
     expect(ownedSleeps([], D, D + 8 * H, done, [shown])).toEqual([]);
     expect(ownedSleeps([ses(D + 9 * H, D + 9.5 * H)], D, D + 10 * H, done, [shown])).toEqual([]);
+  });
+});
+
+describe('edge trim needs an awake edge', () => {
+  // 30-s epochs: 10 blocks of 5 min, HR 58 except as set per block.
+  const epochs = (blockHr: number[]) =>
+    blockHr.flatMap((bpm, k) =>
+      Array.from({ length: 10 }, (_, i) => ({ ts: D + (k * 10 + i) * 30, hasData: true, still: 1, move: 0.001, hr: bpm })),
+    );
+  test('a sleeping last block is kept even if the three before it are awake', () => {
+    const ep = epochs([58, 58, 58, 58, 58, 58, 80, 80, 80, 58]);
+    expect(trimAwakeEdges(ep, { a: 0, b: ep.length })).toEqual({ a: 0, b: ep.length });
+  });
+  test('an awake last stretch is still trimmed', () => {
+    const ep = epochs([58, 58, 58, 58, 58, 58, 58, 80, 80, 80]);
+    expect(trimAwakeEdges(ep, { a: 0, b: ep.length }).b).toBe(70);
   });
 });

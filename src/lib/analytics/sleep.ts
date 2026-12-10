@@ -385,7 +385,10 @@ export function trimAwakeEdges(ep: Epoch[], run: Run): Run {
   let up = 0;
   for (let s = b - EDGE_BLOCK; s - a >= 2 * EDGE_BLOCK; s -= EDGE_BLOCK) {
     seen++;
-    if (!awake(s)) continue;
+    if (!awake(s)) {
+      if (seen === 1) break; // the edge itself sleeps: nothing to trim, whatever lies inside
+      continue;
+    }
     up++;
     if (up >= AWAKE_SHARE * seen) b = s;
   }
@@ -395,7 +398,10 @@ export function trimAwakeEdges(ep: Epoch[], run: Run): Run {
   let head = a;
   for (let s = a; b - (s + EDGE_BLOCK) >= 2 * EDGE_BLOCK; s += EDGE_BLOCK) {
     seen++;
-    if (!awake(s)) continue;
+    if (!awake(s)) {
+      if (seen === 1) break;
+      continue;
+    }
     up++;
     if (up >= AWAKE_SHARE * seen) head = s + EDGE_BLOCK;
   }
