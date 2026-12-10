@@ -59,7 +59,12 @@ const MIGRATION_7 = `
 CREATE TABLE IF NOT EXISTS gravity2 (ts INTEGER PRIMARY KEY NOT NULL, x REAL NOT NULL, y REAL NOT NULL, z REAL NOT NULL) WITHOUT ROWID;
 `;
 
-const MIGRATIONS = [MIGRATION_1, MIGRATION_2, MIGRATION_3, MIGRATION_4, MIGRATION_5, MIGRATION_6, MIGRATION_7];
+/** gravity2 turned out to be a byte-for-byte copy of gravity (max difference 0 over 69,200 s): dropped. */
+const MIGRATION_8 = `
+DROP TABLE IF EXISTS gravity2;
+`;
+
+const MIGRATIONS = [MIGRATION_1, MIGRATION_2, MIGRATION_3, MIGRATION_4, MIGRATION_5, MIGRATION_6, MIGRATION_7, MIGRATION_8];
 
 const cache = new Map<string, Promise<DB>>();
 
@@ -104,7 +109,6 @@ export type StreamBatch = {
   hr?: HRSample[];
   rr?: RRSample[];
   gravity?: GravitySample[];
-  gravity2?: GravitySample[];
   skin?: SkinSample[];
   battery?: { ts: number; pct?: number; mv?: number; charging?: boolean }[];
   events?: { ts: number; kind: number }[];
@@ -128,7 +132,6 @@ export async function insertStreams(db: DB, b: StreamBatch) {
     await bulkInsert(db, 'hr', ['ts', 'bpm'], (b.hr ?? []).map((s) => [s.ts, s.bpm]));
     await bulkInsert(db, 'rr', ['ts', 'seq', 'ms'], withSeq(b.rr ?? []));
     await bulkInsert(db, 'gravity', ['ts', 'x', 'y', 'z'], (b.gravity ?? []).map((s) => [s.ts, s.x, s.y, s.z]));
-    await bulkInsert(db, 'gravity2', ['ts', 'x', 'y', 'z'], (b.gravity2 ?? []).map((s) => [s.ts, s.x, s.y, s.z]));
     await bulkInsert(db, 'skin', ['ts', 'raw'], (b.skin ?? []).map((s) => [s.ts, s.raw]));
     await bulkInsert(
       db,
@@ -247,7 +250,7 @@ export async function kvSet(db: DB, key: string, value: unknown) {
 
 export async function wipe(db: DB) {
   await db.execAsync(
-    'DELETE FROM hr; DELETE FROM rr; DELETE FROM gravity; DELETE FROM gravity2; DELETE FROM battery; DELETE FROM event; DELETE FROM day_metric; DELETE FROM sleep_session; DELETE FROM workout; DELETE FROM journal; DELETE FROM skin; DELETE FROM metric; DELETE FROM raw_frame; DELETE FROM kv WHERE key LIKE \'diag%\';',
+    'DELETE FROM hr; DELETE FROM rr; DELETE FROM gravity; DELETE FROM battery; DELETE FROM event; DELETE FROM day_metric; DELETE FROM sleep_session; DELETE FROM workout; DELETE FROM journal; DELETE FROM skin; DELETE FROM metric; DELETE FROM raw_frame; DELETE FROM kv WHERE key LIKE \'diag%\';',
   );
 }
 

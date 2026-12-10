@@ -13,7 +13,7 @@ import { breakdown, change, curve, summary } from '@/lib/analytics/stress-view';
 import { strainBand, strainInsight } from '@/lib/analytics/strain-view';
 import { consistency, eveningMinutes, highStressShare, levelOf, sleepInsight, THRESHOLDS, typicalRange, wakeSpans } from '@/lib/analytics/sleep-view';
 import { plausibleSleeps, sleepNeedParts } from '@/lib/analytics/engine';
-import { detectWorkouts } from '@/lib/analytics/workouts';
+import { detectWorkouts, walkingByMinute } from '@/lib/analytics/workouts';
 import { clockOf, lastStress, outlook, tonight, usualWake } from '@/lib/analytics/home-view';
 import { breakdownCounts, periodAverage, periodRange, rangeLabel, trendPoints } from '@/lib/analytics/trend-view';
 import { deviation, recoveryInsight } from '@/lib/analytics/recovery-view';
@@ -523,8 +523,8 @@ describe('activity and nap detection', () => {
     expect(w.length).toBe(1);
     expect(w[0].end - w[0].start).toBe(30 * 60);
   });
-  test('under 15 min of effort is not an activity', () => {
-    expect(detectWorkouts(hr.slice(0, 12 * 60), 55, 187, DEFAULT_PROFILE, swinging)).toEqual([]);
+  test('under 10 min of effort is not an activity', () => {
+    expect(detectWorkouts(hr.slice(0, 8 * 60), 55, 187, DEFAULT_PROFILE, swinging)).toEqual([]);
   });
   test('a nap at an awake heart rate is dropped, a real one kept', () => {
     const s = (restingHr: number, isNap: boolean) => ({ start: restingHr, end: 0, isNap, restingHr }) as unknown as SleepSession;
@@ -555,7 +555,7 @@ describe('awake stress reference and calories', () => {
   });
 });
 
-describe('activity HR must follow movement', () => {
+describe('pauses inside a walk', () => {
   const day = 1_700_000_000 - (1_700_000_000 % 86400);
   const build = (stillHr: number) => {
     const hr: HRSample[] = [];
@@ -563,17 +563,67 @@ describe('activity HR must follow movement', () => {
     for (let t = day; t < day + 3 * 3600; t++) {
       const m = Math.floor((t - day) / 60);
       const inBout = m >= 60 && m < 85;
-      const still = !inBout || m % 6 === 5; // a still minute every 6 inside the bout
+      const still = !inBout || m % 6 === 5; // a still minute every 6 inside the bout (crossings)
       hr.push({ ts: t, bpm: !inBout ? 70 : still ? stillHr : 125 });
       gravity.push({ ts: t, x: still ? 0 : (t % 2) * 0.4, y: 0, z: 1 });
     }
     return detectWorkouts(hr, 53, 191, DEFAULT_PROFILE, gravity);
   };
-  test('a drive: HR stays up while the wrist is still → no activity', () => {
-    expect(build(122)).toHaveLength(0);
-  });
-  test('an effort: HR drops in the pauses → kept', () => {
+  // The HR no longer has to drop in the pauses (followsMovement is gone): the walk rule rejects a
+  // drive minute by minute, and waiting at a crossing keeps the HR up.
+  test('HR drops in the pauses → one bout', () => {
     expect(build(108)).toHaveLength(1);
+  });
+  test('HR stays up in the pauses → still one bout', () => {
+    const w = build(122);
+    expect(w).toHaveLength(1);
+    expect([w[0].start, w[0].end]).toEqual([day + 60 * 60, day + 85 * 60]);
+  });
+});
+
+describe('walk detection', () => {
+  const t0 = 1_700_000_000 - (1_700_000_000 % 86400);
+  /** Per-second |Δg| patterns (g), repeated: alternating sign, so each step is exactly the change. */
+  const STILL = [0];
+  const WALK = [0.25, 0.3, 0.4, 0.35, 0.2, 0.05]; // median ≈ .28, fast 83 %
+  const DRIVE = [0.04, 0.05, 0.06, 0.08, 0.1, 0.11, 0.12, 0.13, 0.15, 0.2]; // moving wrist: median ≈ .1, fast 50 %
+  const FIDGET = [0, 0.01, 0.01, 0.02, 0.03, 0.05, 0.06, 0.2, 0.25, 0.3]; // home, near p90: median .04, fast 30 %
+  type Segment = { minutes: number; bpm: number; steps: number[] };
+  const build = (...segments: Segment[]) => {
+    const hr: HRSample[] = [];
+    const gravity: { ts: number; x: number; y: number; z: number }[] = [];
+    let t = t0;
+    let x = 0;
+    for (const { minutes, bpm, steps } of segments) {
+      for (let i = 0; i < minutes * 60; i++, t++) {
+        x += (t % 2 ? 1 : -1) * steps[i % steps.length];
+        hr.push({ ts: t, bpm });
+        gravity.push({ ts: t, x, y: 0, z: 1 });
+      }
+    }
+    return { hr, gravity, workouts: detectWorkouts(hr, 53, 191, DEFAULT_PROFILE, gravity) };
+  };
+  const rest = (minutes: number): Segment => ({ minutes, bpm: 70, steps: STILL });
+
+  test('a 10-min walk is one 10-min bout', () => {
+    const { workouts } = build(rest(20), { minutes: 10, bpm: 120, steps: WALK }, rest(20));
+    expect(workouts).toHaveLength(1);
+    expect([workouts[0].start, workouts[0].end]).toEqual([t0 + 20 * 60, t0 + 30 * 60]);
+  });
+  test('a 30-min drive with a moving wrist and a high HR is no activity, nor exercise calories', () => {
+    // Mean |Δg| ≈ .1 g: every minute passed the old "wrist moving" gate (> .06 g).
+    const { gravity, workouts } = build({ minutes: 30, bpm: 120, steps: DRIVE });
+    expect(workouts).toEqual([]);
+    const walking = walkingByMinute(gravity, t0, t0 + 30 * 60);
+    expect(gravity.some((g) => walking(g.ts))).toBe(false);
+  });
+  test('a drive then a walk: the bout covers the walk only', () => {
+    const { workouts } = build({ minutes: 20, bpm: 120, steps: DRIVE }, { minutes: 12, bpm: 125, steps: WALK });
+    expect(workouts).toHaveLength(1);
+    expect([workouts[0].start, workouts[0].end]).toEqual([t0 + 20 * 60, t0 + 32 * 60]);
+  });
+  test('fidgeting at home with a raised HR is no activity', () => {
+    expect(build({ minutes: 60, bpm: 115, steps: FIDGET }).workouts).toEqual([]);
   });
 });
 

@@ -12,7 +12,7 @@ import { detectSleep } from './sleep';
 import { calories, strain, zoneSeconds } from './strain';
 import { max, mean, percentile, window } from './stats';
 import { awakeRestingHr, stressDay } from './stress';
-import { detectWorkouts, movingByMinute } from './workouts';
+import { detectWorkouts, walkingByMinute } from './workouts';
 import type { DayMetrics, GravitySample, HRSample, Profile, RRSample, SkinSample, SleepSession, Workout } from './types';
 import { nightRespRate, nightSkinRaw } from './vitals';
 
@@ -191,7 +191,8 @@ export function analyzeDay(input: DayInput): DayResult {
     restingHr ?? (rhrBaseline ? Math.round(rhrBaseline.mean) : null) ?? Math.round(percentile(bpm, 5) ?? 60);
   const dayStrain = dayHr.length > 0 ? Math.round(strain(dayHr, rhrForLoad, maxHr) * 10) / 10 : null;
   const dayGravity = window(input.gravity, dayStart, until);
-  const isMoving = movingByMinute(dayGravity, dayStart, until);
+  // Calories bill effort in walking minutes only: a drive or fidgeting at a high HR is not exercise.
+  const isWalking = walkingByMinute(dayGravity, dayStart, until);
 
   // Stress reference: the awake resting HR, averaged over recent days once there are three.
   const awakeRestHr = awakeRestingHr(
@@ -218,7 +219,7 @@ export function analyzeDay(input: DayInput): DayResult {
     sleepMinutes: main ? Math.round(main.asleep + napMinutes) : null,
     hrv,
     restingHr,
-    calories: Math.round(calories(dayHr, profile, rhrForLoad, maxHr, until - dayStart, isMoving)),
+    calories: Math.round(calories(dayHr, profile, rhrForLoad, maxHr, until - dayStart, isWalking)),
     avgHr: bpm.length ? Math.round(mean(bpm)!) : null,
     maxHr: max(bpm),
     zones: zoneSeconds(dayHr, maxHr),

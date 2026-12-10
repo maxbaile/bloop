@@ -163,7 +163,8 @@ export function simulate(plan: SimDay[], until: number, seed = 7): SimStreams {
         const p = (ts - w.start) / (w.minutes * 60);
         const ramp = Math.min(1, p * 6, (1 - p) * 8);
         const bpm = d.rhr + 25 + (190 - d.rhr - 25) * w.intensity * ramp + gauss(r) * 3;
-        emit(ts, bpm, 0.05);
+        // Wrist swing of a walk or run: activities are detected from walking minutes (workouts.ts).
+        emit(ts, bpm, 0.2);
         ts += 1;
       } else {
         drift = drift * 0.98 + gauss(r) * 1.5;

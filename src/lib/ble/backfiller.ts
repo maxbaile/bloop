@@ -132,7 +132,7 @@ export function fixTs(ts: number, skew: number | null): number | null {
 }
 
 export function toBatch(frames: Parsed[], skew: number | null = null): StreamBatch {
-  const b: Required<StreamBatch> = { hr: [], rr: [], gravity: [], gravity2: [], skin: [], battery: [], events: [], raw: [] };
+  const b: Required<StreamBatch> = { hr: [], rr: [], gravity: [], skin: [], battery: [], events: [], raw: [] };
   for (const p of frames) {
     if (p.kind === 'historical') {
       const ts = fixTs(p.unix, skew);
@@ -140,7 +140,6 @@ export function toBatch(frames: Parsed[], skew: number | null = null): StreamBat
       if (p.hr > 0) b.hr.push({ ts, bpm: p.hr });
       for (const ms of p.rr) b.rr.push({ ts, ms });
       if (p.gravity) b.gravity.push({ ts, x: p.gravity[0], y: p.gravity[1], z: p.gravity[2] });
-      if (p.gravity2) b.gravity2.push({ ts, x: p.gravity2[0], y: p.gravity2[1], z: p.gravity2[2] });
       // Raw skin temperature, kept only inside the plausible worn band (see vitals.ts).
       if (p.raw && p.raw.skinTemp >= SKIN_WORN_MIN && p.raw.skinTemp <= SKIN_WORN_MAX) b.skin.push({ ts, raw: p.raw.skinTemp });
     } else if (p.kind === 'other' && p.raw) {

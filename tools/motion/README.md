@@ -5,3 +5,4 @@
 3. `bun tools/motion/gravity2.ts <db-path> <label-file>` prints per-label tables and overall stats.
 4. Read-only; reports if `gravity2` is empty or missing, whether it is a copy of `gravity`, and coverage.
 5. Goal: find a feature of gravity2 that separates walking, driving and sleeping.
+6. Result (2026-12-09): gravity2 is a byte-for-byte copy of gravity (max difference 0 over 69,200 s). The app no longer captures it and migration 8 drops the table, so this script now reports it missing.
