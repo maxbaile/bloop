@@ -2,6 +2,8 @@
  * App-level data access: picks the demo or strap database based on the mode, persists settings,
  * and drives recomputation.
  */
+import { AppState } from 'react-native';
+
 import type { Profile } from '@/lib/analytics/types';
 import { DEFAULT_ALARM, type AlarmSettings } from '@/lib/alarm';
 import { exportToHealth, noteDaysRecomputed } from '@/lib/health';
@@ -67,8 +69,25 @@ const DEMO_SEED_VERSION = 3;
 
 let recomputing: Promise<void> | null = null;
 
-/** Bump when the engine gains a metric that past days should get (2: night vitals, 3: HR-anchored R-R, 4: beat continuity, 5: awake-in-bed edges, 3-h night, 6: HR coverage required, 7: workouts need motion, naps need a resting HR, 8: awake stress reference, calories billed on motion, 9: activity HR must drop when the wrist stops, 10: fidgeting is not activity for stress, 11: sleep stages from a model fitted on PSG). */
-const ANALYTICS_VERSION = 11;
+/**
+ * Last moment the user was seen using the app (unix s): proof they were awake then. The app is in
+ * the foreground only by the user's doing (a Bluetooth wake runs it in the background), so entering
+ * or leaving the active state counts.
+ */
+let seenAwakeAt: number | null = null;
+let appState = AppState.currentState;
+const nowS = () => Math.floor(Date.now() / 1000);
+AppState.addEventListener('change', (s) => {
+  if (s === 'active' || appState === 'active') seenAwakeAt = nowS();
+  appState = s;
+});
+function lastSeenAwake(): number | null {
+  if (AppState.currentState === 'active') seenAwakeAt = nowS();
+  return seenAwakeAt;
+}
+
+/** Bump when the engine gains a metric that past days should get (2: night vitals, 3: HR-anchored R-R, 4: beat continuity, 5: awake-in-bed edges, 3-h night, 6: HR coverage required, 7: workouts need motion, naps need a resting HR, 8: awake stress reference, calories billed on motion, 9: activity HR must drop when the wrist stops, 10: fidgeting is not activity for stress, 11: sleep stages from a model fitted on PSG, 12: awake-in-bed edges by their share of awake blocks). */
+const ANALYTICS_VERSION = 12;
 
 /** Recompute the last 30 days once after an engine upgrade, else from `fallbackDay`. */
 export async function recomputeAfterUpgrade(fallbackDay: string) {
@@ -93,8 +112,14 @@ export async function recompute(fromDay?: string) {
     const floor = addDays(todayKey(), -30);
     if (from < floor) from = floor;
     const t0 = Date.now();
-    await recomputeDays(db, from, todayKey(), getState().profile, undefined, (done, total) =>
-      setState({ recompute: done < total ? { done, total } : null }),
+    await recomputeDays(
+      db,
+      from,
+      todayKey(),
+      getState().profile,
+      undefined,
+      (done, total) => setState({ recompute: done < total ? { done, total } : null }),
+      lastSeenAwake(),
     );
     log(`Analyse ${from} → aujourd'hui en ${Date.now() - t0} ms`);
     await noteDaysRecomputed(db, from);

@@ -28,7 +28,9 @@ const MIN_NIGHT = 180; // min in bed: a shorter session is a nap (a 47-min doze 
 /** Share of a session's epochs that must carry HR (off-wrist stillness has none). */
 const MIN_HR_COVERAGE = 0.5;
 const EDGE_BLOCK = 10; // epochs (5 min) tested at the session edges
-const AWAKE_HR = 1.2; // edge block HR above 120 % of the sleeping HR (and +10 bpm): awake in bed
+const AWAKE_HR = 1.12; // edge block HR above 112 % of the sleeping HR (and +7 bpm): awake in bed
+const AWAKE_BPM = 7;
+const AWAKE_SHARE = 0.75; // share of awake blocks in a trimmed edge stretch
 const MIN_NAP = 20; // min
 
 export type Epoch = {
@@ -360,17 +362,43 @@ function blockHr(ep: Epoch[], a: number, b: number): number {
 }
 
 /**
- * Remove 5-min blocks at either end of a run while their HR is clearly above the run's sleeping
- * HR (median epoch HR): awake but still, e.g. scrolling in bed. Measured on a real morning: HR
- * 74–85 for 40 min after waking at ~10:20 against 58–64 asleep, with no movement.
+ * Remove the awake stretch at either end of a run: awake but still, e.g. scrolling in bed. Its
+ * 5-min blocks sit above the run's sleeping HR (median epoch HR), most of them clearly so. Measured
+ * mornings: HR 74–85 for 40 min after waking at ~10:20 against 58–64 asleep; HR 67–81 for an hour
+ * after a 09:00 alarm against 51–64 asleep (median 58). Under the former limit (120 %, +10 bpm:
+ * 69.6) the 68–69 blocks of that hour passed for sleep, the night ended at 09:56, and each sync
+ * moved its end, hiding it as "not over" again.
+ *
+ * The stretch is the longest edge run of blocks, starting on an awake block, of which at least
+ * AWAKE_SHARE are awake: one calmer block in it does not end it, as it did when trimming stopped at
+ * the first block under the limit.
  */
 export function trimAwakeEdges(ep: Epoch[], run: Run): Run {
   const hrs = valid(ep.slice(run.a, run.b).map((e) => e.hr));
   if (hrs.length < 2 * EDGE_BLOCK) return run;
   const ref = median(hrs)!;
-  const limit = Math.max(ref * AWAKE_HR, ref + 10);
+  const limit = Math.max(ref * AWAKE_HR, ref + AWAKE_BPM);
+  const awake = (a: number) => blockHr(ep, a, a + EDGE_BLOCK) > limit;
   let { a, b } = run;
-  while (b - a > 2 * EDGE_BLOCK && blockHr(ep, b - EDGE_BLOCK, b) > limit) b -= EDGE_BLOCK;
-  while (b - a > 2 * EDGE_BLOCK && blockHr(ep, a, a + EDGE_BLOCK) > limit) a += EDGE_BLOCK;
+  // Tail: blocks [b − k·EDGE_BLOCK, b), walking inwards.
+  let seen = 0;
+  let up = 0;
+  for (let s = b - EDGE_BLOCK; s - a >= 2 * EDGE_BLOCK; s -= EDGE_BLOCK) {
+    seen++;
+    if (!awake(s)) continue;
+    up++;
+    if (up >= AWAKE_SHARE * seen) b = s;
+  }
+  // Head: blocks [a, a + k·EDGE_BLOCK), walking inwards, never past the trimmed tail.
+  seen = 0;
+  up = 0;
+  let head = a;
+  for (let s = a; b - (s + EDGE_BLOCK) >= 2 * EDGE_BLOCK; s += EDGE_BLOCK) {
+    seen++;
+    if (!awake(s)) continue;
+    up++;
+    if (up >= AWAKE_SHARE * seen) head = s + EDGE_BLOCK;
+  }
+  a = head;
   return { a, b };
 }

@@ -32,6 +32,12 @@ export type DayInput = {
   maxHr: number;
   /** Previous days, oldest first, NOT including `day`. */
   history: DayHistory[];
+  /** This day's sleeps from the previous analysis (as saved): a night already shown stays shown. */
+  previous?: SleepSession[];
+  /** When the strap's alarm rang (unix s). */
+  alarms?: number[];
+  /** Last moment the user was seen awake, using the app (unix s). */
+  seenAwakeAt?: number | null;
 };
 
 export type DayResult = {
@@ -62,6 +68,48 @@ export function sleepNeedMinutes(profile: Profile, prev: DayHistory | undefined)
   return Math.round(p.base + p.strain + p.debt);
 }
 
+/** s of data after a sleep's end before it is over: a shorter wake is bridged into the sleep. */
+const OVER_AFTER = 900;
+
+/**
+ * Whether a sleep is over, so its owner can't still be in it. Either 15 min of data follow its end
+ * (a shorter wake would be bridged back into it), or the strap's alarm rang during it and its owner
+ * has opened the app since it ended: up for the day, not a wake in the night. The alarm is required:
+ * checking the time at 3 am must not close the night (and send the morning summary).
+ */
+export function sleepIsOver(
+  s: Pick<SleepSession, 'start' | 'end'>,
+  lastData: number,
+  alarms: number[] = [],
+  seenAwakeAt: number | null = null,
+): boolean {
+  if (s.end <= lastData - OVER_AFTER) return true;
+  return seenAwakeAt !== null && seenAwakeAt >= s.end && alarms.some((a) => a > s.start && a <= seenAwakeAt);
+}
+
+const overlaps = (a: Pick<SleepSession, 'start' | 'end'>, b: Pick<SleepSession, 'start' | 'end'>) =>
+  a.start < b.end && b.start < a.end;
+
+/**
+ * The sleeps a day owns: those that end inside it and are over. A sleep that is not over yet but
+ * that grows one already shown (the owner dozed off again, or lay still in bed long enough to be
+ * bridged in) keeps the version shown until the longer one is over: a night never disappears
+ * because more data came in.
+ */
+export function ownedSleeps(
+  detected: SleepSession[],
+  from: number,
+  until: number,
+  isOver: (s: SleepSession) => boolean,
+  previous: SleepSession[] = [],
+): SleepSession[] {
+  const inDay = detected.filter((s) => s.end >= from && s.end <= until);
+  const over = inDay.filter(isOver);
+  const running = inDay.filter((s) => !over.includes(s));
+  const kept = previous.filter((p) => running.some((r) => overlaps(p, r)) && !over.some((o) => overlaps(p, o)));
+  return [...over, ...kept].sort((a, b) => a.start - b.start);
+}
+
 /** bpm a nap's sleeping HR may sit above the resting reference. */
 const NAP_HR_MARGIN = 12;
 
@@ -79,8 +127,8 @@ export function analyzeDay(input: DayInput): DayResult {
   // Every R-R consumer (sleep HRV, stress, respiration) gets HR-anchored intervals only.
   const rr = anchorRR(input.rr, input.hr);
 
-  // Sleep: sessions that end inside this day and are over: 15 min of data after their end, so a
-  // night is never "analysed" while its owner may still be asleep.
+  // Sleep: sessions that end inside this day and are over (sleepIsOver), so a night is never
+  // "analysed" while its owner may still be asleep.
   // Detection reads up to an hour past midnight, so a session ending at 23:50 can be confirmed and
   // one running across midnight is seen whole (and left to the next day, which owns its end).
   const detectTo = Math.min(dayEnd + SLEEP_CONFIRM, now);
@@ -92,7 +140,13 @@ export function analyzeDay(input: DayInput): DayResult {
     window(rr, winFrom, detectTo),
     window(input.gravity, winFrom, detectTo),
   );
-  const sessions = detected.filter((s) => s.end >= dayStart && s.end <= until && s.end <= lastData - 900);
+  const sessions = ownedSleeps(
+    detected,
+    dayStart,
+    until,
+    (s) => sleepIsOver(s, lastData, input.alarms, input.seenAwakeAt ?? null),
+    input.previous,
+  );
 
   // A nap must look like sleep: its sleeping HR close to the person's resting HR. Lying on the
   // sofa or sitting still in the evening was taken for a nap (22 min at 90 bpm vs. 53 at night).
