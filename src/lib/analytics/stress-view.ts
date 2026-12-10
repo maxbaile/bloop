@@ -71,68 +71,53 @@ export function curve(days: { start: number; stress: StressDay | null | undefine
   return pts;
 }
 
-/** Extra time to load before a chart's window, so the line can cross movement at its left edge. */
-export const CURVE_MARGIN_S = 3600;
 
-/** Movement up to this long between two scored buckets is drawn across, as if measured. */
-export const BRIDGE_S = 15 * 60;
+/** A hole in the data (strap off, not synced) longer than this breaks the line; shorter ones are crossed. */
+export const MAX_GAP_S = 2 * 3600;
 
-/**
- * A piece of the drawn line. `measured`: scored buckets, with short movement interpolated in (a
- * single point is a lone bucket between gaps, drawn as a dot). `moving`: a link across longer
- * movement that is not a detected workout, from the last scored bucket to the next one.
- */
-export type CurveRun = { kind: 'measured' | 'moving'; points: { ts: number; v: number }[] };
+/** Extra time to load around a chart's window, so the line can cross any bridgeable hole at its edges. */
+export const CURVE_MARGIN_S = MAX_GAP_S + STRESS_BUCKET_S;
+
+/** A continuous piece of the drawn line (a single point is a lone bucket, drawn as a dot). */
+export type CurveRun = { points: { ts: number; v: number }[] };
 
 /**
- * How to draw the curve so that holes mean something. Stress is not scored while the wrist moves
- * (the heart beats faster for a reason that is not stress), and the engine leaves those buckets
- * empty. Inside a detected workout the chart shows a band, so the line stops there. Outside one,
- * the movement is fidgeting, a few steps or getting up: a hole would read as missing data. The
- * line crosses it, straight when short (5-min resolution, within noise), as a `moving` link when
- * longer. Missing data (strap off, not synced) always breaks the line.
+ * The line as drawn: continuous, like WHOOP's. Stress isn't scored while the wrist moves or during
+ * a workout (the heart beats faster for another reason), and the chart shows workouts as bands: the
+ * line crosses those stretches straight from the last scored bucket to the next. Only a long hole
+ * in the data (strap off for over MAX_GAP_S) breaks it. Values are then lightly smoothed ([1 2 1]
+ * over neighbouring buckets) so single-bucket spikes don't dominate; scores and summaries keep the
+ * raw values.
  */
 export function curveRuns(points: CurvePoint[], workouts: Span[]): CurveRun[] {
-  const runs: CurveRun[] = [];
-  let cur: { ts: number; v: number }[] = [];
-  const close = () => {
-    if (cur.length) runs.push({ kind: 'measured', points: cur });
-    cur = [];
-  };
   const inWorkout = (ts: number) => workouts.some((w) => ts < w.end && ts + STRESS_BUCKET_S > w.start);
-  let i = 0;
-  while (i < points.length) {
-    // A workout is a band whatever its buckets hold: the engine scores by HR and motion, not by
-    // workout times, so a light stretch of a workout can carry values.
-    if (inWorkout(points[i].ts)) {
-      close();
-      i++;
+  const runs: { ts: number; v: number }[][] = [];
+  let cur: { ts: number; v: number }[] = [];
+  let lastTs: number | null = null;
+  let missing = 0; // seconds of missing data since the last scored bucket
+  for (const p of points) {
+    const v = p.v !== null && !inWorkout(p.ts) ? p.v : null;
+    if (v === null) {
+      if (!p.moving && !inWorkout(p.ts)) missing += STRESS_BUCKET_S;
       continue;
     }
-    const v = points[i].v;
-    if (v !== null) {
-      cur.push({ ts: points[i].ts, v });
-      i++;
-      continue;
+    if (lastTs !== null && missing > MAX_GAP_S) {
+      runs.push(cur);
+      cur = [];
     }
-    let j = i;
-    while (j < points.length && points[j].v === null && !inWorkout(points[j].ts)) j++;
-    const prev = cur.at(-1);
-    const next = points[j];
-    const crossable =
-      prev && next?.v != null && !inWorkout(next.ts) && points.slice(i, j).every((p) => p.moving);
-    if (!crossable) close();
-    else if ((j - i) * STRESS_BUCKET_S <= BRIDGE_S) {
-      const n = j - i + 1;
-      for (let k = i; k < j; k++) cur.push({ ts: points[k].ts, v: prev.v + ((next.v! - prev.v) * (k - i + 1)) / n });
-    } else {
-      close();
-      runs.push({ kind: 'moving', points: [prev, { ts: next.ts, v: next.v! }] });
-    }
-    i = j;
+    cur.push({ ts: p.ts, v });
+    lastTs = p.ts;
+    missing = 0;
   }
-  close();
-  return runs;
+  if (cur.length) runs.push(cur);
+  return runs.map((r) => ({
+    points: r.map((p, k) => {
+      if (r.length < 3) return p;
+      const a = r[Math.max(0, k - 1)].v;
+      const b = r[Math.min(r.length - 1, k + 1)].v;
+      return { ts: p.ts, v: (a + 2 * p.v + b) / 4 };
+    }),
+  }));
 }
 
 export type Summary = {

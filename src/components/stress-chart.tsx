@@ -65,19 +65,16 @@ export function StressDayChart({
   const x = (ts: number) => PAD_L + ((ts - t0) / span) * pw;
   const y = (v: number) => bottom - (Math.max(0, Math.min(3, v)) / 3) * PLOT_H;
 
-  // The line runs through the bucket centres; the clip cuts it at the window's edges. Short
-  // movement outside a workout is crossed, longer movement gets a dotted link, missing data and
-  // workouts break it; a lone bucket between gaps is a dot.
+  // The line runs through the bucket centres and crosses movement and workouts (see curveRuns);
+  // the clip cuts it at the window's edges. A lone bucket between long holes is a dot.
   const runs = curveRuns(points, bands.filter((b) => b.kind === "workout"));
   const line = Skia.PathBuilder.Make();
   const dots = Skia.PathBuilder.Make();
-  const links = Skia.PathBuilder.Make();
   for (const r of runs) {
     const [first, ...rest] = r.points.map((p) => [x(p.ts + STRESS_BUCKET_S / 2), y(p.v)] as const);
-    if (r.kind === "measured" && rest.length === 0) dots.addCircle(first[0], first[1], 1.6);
-    const path = r.kind === "moving" ? links : line;
-    path.moveTo(first[0], first[1]);
-    for (const [px, py] of rest) path.lineTo(px, py);
+    if (rest.length === 0) dots.addCircle(first[0], first[1], 1.6);
+    line.moveTo(first[0], first[1]);
+    for (const [px, py] of rest) line.lineTo(px, py);
   }
   const shader = (
     <LinearGradient start={vec(0, bottom)} end={vec(0, top)} colors={GRADIENT} positions={GRADIENT_STOPS} />
@@ -115,11 +112,7 @@ export function StressDayChart({
           <Path key={t} path={seg(x(t), top, x(t), bottom)} style="stroke" strokeWidth={1} color={GRID} />
         ))}
 
-        <Group clip={Skia.XYWHRect(PAD_L, top - 3, pw, PLOT_H + 6)}>
-          <Path path={links.build()} style="stroke" strokeWidth={1.2} strokeCap="round" opacity={0.55}>
-            {shader}
-            <DashPathEffect intervals={[1, 4]} />
-          </Path>
+        <Group clip={Skia.XYWHRect(PAD_L, top - 1, pw, PLOT_H + 2)}>
           <Path path={line.build()} style="stroke" strokeWidth={1.6} strokeJoin="round" strokeCap="round">
             {shader}
           </Path>
