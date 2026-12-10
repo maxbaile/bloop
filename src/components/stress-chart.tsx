@@ -15,7 +15,8 @@ import {
 import { GRADIENT, GRADIENT_STOPS } from "@/components/stressometer";
 import { Icon } from "@/components/ui";
 import type { Band } from "@/hooks/use-stress-view";
-import type { CurvePoint } from "@/lib/analytics/stress-view";
+import { STRESS_BUCKET_S } from "@/lib/analytics/stress";
+import { curveRuns, type CurvePoint } from "@/lib/analytics/stress-view";
 import { clock } from "@/lib/dates";
 import { C } from "@/theme";
 
@@ -64,20 +65,24 @@ export function StressDayChart({
   const x = (ts: number) => PAD_L + ((ts - t0) / span) * pw;
   const y = (v: number) => bottom - (Math.max(0, Math.min(3, v)) / 3) * PLOT_H;
 
-  // Raw line, broken wherever a bucket has no value.
+  // The line runs through the bucket centres; the clip cuts it at the window's edges. Short
+  // movement outside a workout is crossed, longer movement gets a dotted link, missing data and
+  // workouts break it; a lone bucket between gaps is a dot.
+  const runs = curveRuns(points, bands.filter((b) => b.kind === "workout"));
   const line = Skia.PathBuilder.Make();
-  let open = false;
-  for (const p of points) {
-    if (p.ts + 300 < t0 || p.v === null) {
-      open = false;
-      continue;
-    }
-    const px = x(Math.max(t0, p.ts + 150));
-    if (open) line.lineTo(px, y(p.v));
-    else line.moveTo(px, y(p.v));
-    open = true;
+  const dots = Skia.PathBuilder.Make();
+  const links = Skia.PathBuilder.Make();
+  for (const r of runs) {
+    const [first, ...rest] = r.points.map((p) => [x(p.ts + STRESS_BUCKET_S / 2), y(p.v)] as const);
+    if (r.kind === "measured" && rest.length === 0) dots.addCircle(first[0], first[1], 1.6);
+    const path = r.kind === "moving" ? links : line;
+    path.moveTo(first[0], first[1]);
+    for (const [px, py] of rest) path.lineTo(px, py);
   }
-  const last = [...points].reverse().find((p) => p.v !== null);
+  const shader = (
+    <LinearGradient start={vec(0, bottom)} end={vec(0, top)} colors={GRADIENT} positions={GRADIENT_STOPS} />
+  );
+  const measured = points.some((p) => p.v !== null && p.ts + STRESS_BUCKET_S > t0);
 
   const every = span > 8 * 3600 ? 4 * 3600 : 2 * 3600;
   const hourly: number[] = [];
@@ -111,13 +116,15 @@ export function StressDayChart({
         ))}
 
         <Group clip={Skia.XYWHRect(PAD_L, top - 3, pw, PLOT_H + 6)}>
+          <Path path={links.build()} style="stroke" strokeWidth={1.2} strokeCap="round" opacity={0.55}>
+            {shader}
+            <DashPathEffect intervals={[1, 4]} />
+          </Path>
           <Path path={line.build()} style="stroke" strokeWidth={1.6} strokeJoin="round" strokeCap="round">
-            <LinearGradient
-              start={vec(0, bottom)}
-              end={vec(0, top)}
-              colors={GRADIENT}
-              positions={GRADIENT_STOPS}
-            />
+            {shader}
+          </Path>
+          <Path path={dots.build()} style="fill">
+            {shader}
           </Path>
         </Group>
 
@@ -189,7 +196,7 @@ export function StressDayChart({
           <Icon name={zoom ? "minus.magnifyingglass" : "plus.magnifyingglass"} size={17} color={C.text} />
         </Pressable>
       )}
-      {last ? null : (
+      {measured ? null : (
         <Text
           style={{ position: "absolute", top: top + PLOT_H / 2 - 8, left: PAD_L, right: PAD_R, textAlign: "center", fontSize: 12, color: C.text3 }}
         >

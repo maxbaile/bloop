@@ -3,7 +3,7 @@ import { useEffect, useState } from 'react';
 import { sleepNeedParts } from '@/lib/analytics/engine';
 import { consistency, highStressShare, typicalRange } from '@/lib/analytics/sleep-view';
 import { mean } from '@/lib/analytics/stats';
-import { curve, type CurvePoint } from '@/lib/analytics/stress-view';
+import { curve, CURVE_MARGIN_S, type CurvePoint } from '@/lib/analytics/stress-view';
 import type { DayMetrics, SleepSession } from '@/lib/analytics/types';
 import { addDays, dayBounds } from '@/lib/dates';
 import { currentDb } from '@/lib/data/repo';
@@ -107,10 +107,11 @@ export function useSleepView(day: string): SleepView | null {
         week: mains.filter((s) => s.day > addDays(day, -7) && s.day <= day),
         stress: night
           ? {
+              // Read past both edges so the line runs to them instead of starting at the first value.
               points: curve(
                 [addDays(day, -1), day].map((k) => ({ start: dayBounds(k)[0], stress: days.get(k)?.stress })),
-                from,
-                to,
+                from - CURVE_MARGIN_S,
+                to + CURVE_MARGIN_S,
               ),
               from,
               to,

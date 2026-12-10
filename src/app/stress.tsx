@@ -225,4 +225,4 @@ function Bar({ parts, height, dim }: { parts: LevelMinutes; height: number; dim?
 }
 
 const STRESS_INFO =
-  "De 0 à 3, ta fréquence cardiaque et ta VFC comparées à ta base au repos. Les moments où tu bouges ou fais du sport sont exclus : l'effort accélère le cœur pour une autre raison. Faible sous 1, moyen de 1 à 2, élevé au-delà. La courbe s'interrompt quand le bracelet n'est pas porté.";
+  "De 0 à 3, ta fréquence cardiaque et ta VFC comparées à ta base au repos. Les moments où tu bouges ou fais du sport sont exclus : l'effort accélère le cœur pour une autre raison. Faible sous 1, moyen de 1 à 2, élevé au-delà. Pendant une séance, la courbe laisse place à la bande de l'activité ; quand tu bouges un moment en dehors, elle relie les mesures en pointillés. Elle s'interrompt quand le bracelet n'est pas porté.";
