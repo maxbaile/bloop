@@ -102,6 +102,13 @@ export function curveRuns(points: CurvePoint[], workouts: Span[]): CurveRun[] {
   const inWorkout = (ts: number) => workouts.some((w) => ts < w.end && ts + STRESS_BUCKET_S > w.start);
   let i = 0;
   while (i < points.length) {
+    // A workout is a band whatever its buckets hold: the engine scores by HR and motion, not by
+    // workout times, so a light stretch of a workout can carry values.
+    if (inWorkout(points[i].ts)) {
+      close();
+      i++;
+      continue;
+    }
     const v = points[i].v;
     if (v !== null) {
       cur.push({ ts: points[i].ts, v });
@@ -109,11 +116,11 @@ export function curveRuns(points: CurvePoint[], workouts: Span[]): CurveRun[] {
       continue;
     }
     let j = i;
-    while (j < points.length && points[j].v === null) j++;
+    while (j < points.length && points[j].v === null && !inWorkout(points[j].ts)) j++;
     const prev = cur.at(-1);
     const next = points[j];
     const crossable =
-      prev && next?.v != null && points.slice(i, j).every((p) => p.moving && !inWorkout(p.ts));
+      prev && next?.v != null && !inWorkout(next.ts) && points.slice(i, j).every((p) => p.moving);
     if (!crossable) close();
     else if ((j - i) * STRESS_BUCKET_S <= BRIDGE_S) {
       const n = j - i + 1;

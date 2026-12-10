@@ -379,10 +379,14 @@ describe('stress monitor view', () => {
     });
 
     test('a workout, missing data or an open end break the line', () => {
-      expect(shape([1, -2, 1], [{ start: t0 + 400, end: t0 + 3000 }])).toEqual(['measured:1', 'measured:1']);
+      expect(shape([1, -2, 1], [{ start: t0 + 400, end: t0 + 600 }])).toEqual(['measured:1', 'measured:1']);
       expect(shape([1, -1, 1])).toEqual(['measured:1', 'measured:1']);
       expect(shape([1, -2, -1, 1])).toEqual(['measured:1', 'measured:1']);
       expect(shape([-2, 1, 1, -2])).toEqual(['measured:1,1']);
+    });
+
+    test('scored buckets inside a workout are left to its band', () => {
+      expect(shape([1, 2, 2, 1], [{ start: t0 + 300, end: t0 + 900 }])).toEqual(['measured:1', 'measured:1']);
     });
 
     test('a lone bucket between gaps stays as a single point', () => {
