@@ -182,18 +182,32 @@ export async function oldestHrTs(db: DB): Promise<number | null> {
 
 // ── Derived results ───────────────────────────────────────────────────────────
 
+/**
+ * Replace a day's results. Rows are upserted first and stale ones deleted after: withTransactionAsync
+ * shares the one connection, so a screen reading mid-transaction sees its uncommitted writes. With
+ * delete-then-insert it could catch the day with no sleep at all; now it sees the old rows or the new.
+ */
 export async function saveDay(db: DB, m: DayMetrics, sleeps: SleepSession[], workouts: Workout[]) {
+  const keep = (starts: number[]) => (starts.length ? `AND start NOT IN (${starts.map(() => '?').join(',')})` : '');
   await serialWrite(() => db.withTransactionAsync(async () => {
     await db.runAsync('INSERT OR REPLACE INTO day_metric (day, json) VALUES (?, ?)', m.day, JSON.stringify(m));
-    await db.runAsync('DELETE FROM sleep_session WHERE day = ?', m.day);
-    await db.runAsync('DELETE FROM workout WHERE day = ?', m.day);
     for (const s of sleeps) {
       await db.runAsync('INSERT OR REPLACE INTO sleep_session (start, day, json) VALUES (?, ?, ?)', s.start, m.day, JSON.stringify(s));
     }
     for (const w of workouts) {
       await db.runAsync('INSERT OR REPLACE INTO workout (start, day, json) VALUES (?, ?, ?)', w.start, m.day, JSON.stringify(w));
     }
+    const ss = sleeps.map((s) => s.start);
+    const ws = workouts.map((w) => w.start);
+    await db.runAsync(`DELETE FROM sleep_session WHERE day = ? ${keep(ss)}`, m.day, ...ss);
+    await db.runAsync(`DELETE FROM workout WHERE day = ? ${keep(ws)}`, m.day, ...ws);
   }));
+}
+
+/** Times of one strap event kind in [from, to) (e.g. the alarm ringing). */
+export async function eventTimes(db: DB, kind: number, from: number, to: number): Promise<number[]> {
+  const rows = await db.getAllAsync<{ ts: number }>('SELECT ts FROM event WHERE kind = ? AND ts >= ? AND ts < ? ORDER BY ts', kind, from, to);
+  return rows.map((r) => r.ts);
 }
 
 export async function loadDays(db: DB, fromDay: string, toDay: string): Promise<DayMetrics[]> {
