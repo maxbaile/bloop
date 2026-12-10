@@ -365,32 +365,22 @@ describe('stress monitor view', () => {
   describe('curve runs', () => {
     const pts = (vals: number[]) => curve([{ start: t0, stress: day(vals) }], t0, t0 + vals.length * 300);
     const shape = (vals: number[], workouts: { start: number; end: number }[] = []) =>
-      curveRuns(pts(vals), workouts).map((r) => `${r.kind}:${r.points.map((p) => Math.round(p.v * 10) / 10).join(',')}`);
+      curveRuns(pts(vals), workouts).map((r) => r.points.map((p) => Math.round(p.v * 100) / 100).join(','));
 
-    test('short movement outside a workout is crossed straight', () => {
-      expect(shape([1, -2, -2, 2.5, 2])).toEqual(['measured:1,1.5,2,2.5,2']);
-      expect(shape([1, -2, -2, -2, 1])).toEqual(['measured:1,1,1,1,1']);
+    test('movement and workouts are crossed: one continuous line', () => {
+      expect(shape([1, -2, -2, -2, -2, -2, -2, 1])).toEqual(['1,1']);
+      expect(shape([1, 2, 2, 1], [{ start: t0 + 300, end: t0 + 900 }])).toEqual(['1,1']);
     });
 
-    test('longer movement gets a link between the scored buckets', () => {
-      const r = curveRuns(pts([1, -2, -2, -2, -2, 2, 2]), []);
-      expect(r.map((x) => x.kind)).toEqual(['measured', 'moving', 'measured']);
-      expect(r[1].points).toEqual([{ ts: t0, v: 1 }, { ts: t0 + 5 * 300, v: 2 }]);
+    test('a short hole in the data is crossed, a long one breaks the line', () => {
+      expect(shape([1, -1, -1, 1])).toEqual(['1,1']);
+      expect(shape([1, ...Array(25).fill(-1), 1])).toEqual(['1', '1']);
     });
 
-    test('a workout, missing data or an open end break the line', () => {
-      expect(shape([1, -2, 1], [{ start: t0 + 400, end: t0 + 600 }])).toEqual(['measured:1', 'measured:1']);
-      expect(shape([1, -1, 1])).toEqual(['measured:1', 'measured:1']);
-      expect(shape([1, -2, -1, 1])).toEqual(['measured:1', 'measured:1']);
-      expect(shape([-2, 1, 1, -2])).toEqual(['measured:1,1']);
-    });
-
-    test('scored buckets inside a workout are left to its band', () => {
-      expect(shape([1, 2, 2, 1], [{ start: t0 + 300, end: t0 + 900 }])).toEqual(['measured:1', 'measured:1']);
-    });
-
-    test('a lone bucket between gaps stays as a single point', () => {
-      expect(shape([1, 1, -1, 3, -1, 0.5])).toEqual(['measured:1,1', 'measured:3', 'measured:0.5']);
+    test('values are smoothed over neighbours and stay within 0–3', () => {
+      const [r] = curveRuns(pts([0, 3, 0, 3, 3]), []);
+      expect(r.points.map((p) => p.v)).toEqual([0.75, 1.5, 1.5, 2.25, 3]);
+      expect(r.points.every((p) => p.v >= 0 && p.v <= 3)).toBe(true);
     });
   });
 
