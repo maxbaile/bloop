@@ -113,6 +113,8 @@ export default function Home() {
 
       {m && m.baselineStatus === 'calibrating' && <CalibrationTile nights={Math.min(m.nightsOfData, 4)} />}
 
+      {isToday && <PairingLost />}
+
       <View style={{ flexDirection: 'row', gap: S.md }}>
         <HealthTile day={day} onPress={() => open('/health')} />
         <StressTile day={day} stress={m?.stress} onPress={() => open('/stress')} />
@@ -253,6 +255,26 @@ function Header({ day, onPrev, onNext }: { day: string; onPrev: () => void; onNe
 }
 
 /** Top-bar sync status: static when synced, spinning while syncing, warning tint when the strap is unreachable. Tap to sync. */
+/** The one strap state a reconnect can't fix: the user has to act in iOS Settings. */
+function PairingLost() {
+  const mode = useApp((s) => s.mode);
+  const pairingLost = useApp((s) => s.pairingLost);
+  const device = useApp((s) => s.device);
+  if (mode !== 'strap' || !pairingLost) return null;
+  return (
+    <Tile style={{ gap: S.xs, borderWidth: 1, borderColor: `${C.red}55` }}>
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: S.sm }}>
+        <Icon name="exclamationmark.triangle.fill" size={14} color={C.red} />
+        <Text style={[caps(13), { color: C.text }]}>Association à refaire</Text>
+      </View>
+      <Text style={{ color: C.text2, fontSize: 14, lineHeight: 20 }}>
+        Ton bracelet a été associé à un autre appareil. Va dans Réglages → Bluetooth, touche ⓘ à côté de « {device?.name ?? 'WHOOP'} » puis
+        « Oublier cet appareil ». Bloop se reconnectera tout seul.
+      </Text>
+    </Tile>
+  );
+}
+
 function SyncButton() {
   const mode = useApp((s) => s.mode);
   const conn = useApp((s) => s.conn);
