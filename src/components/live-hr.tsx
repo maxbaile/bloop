@@ -8,6 +8,7 @@ import { caps } from '@/components/panel';
 import { Icon } from '@/components/ui';
 import type { HRSample } from '@/lib/analytics/types';
 import { hrZone } from '@/lib/live';
+import { tracePaths } from '@/lib/live-trace';
 import { C, S } from '@/theme';
 
 export const HR_BLUE = '#3C8BFF';
@@ -26,8 +27,9 @@ export function Heartbeat({ hr, size = 18, color = HR_BLUE }: { hr: number | nul
     return () => clearInterval(id);
   }, [hr, scale]);
   const style = useAnimatedStyle(() => ({ transform: [{ scale: scale.value }] }));
+  // Sized to the icon, so it scales about its own centre instead of the column's.
   return (
-    <Animated.View style={style}>
+    <Animated.View style={[{ alignSelf: 'flex-start' }, style]}>
       <Icon name="heart.fill" size={size} color={hr ? color : C.text3} />
     </Animated.View>
   );
@@ -72,24 +74,7 @@ export function LiveHrHeader({
 function HrTrace({ samples, from, to, width, height }: { samples: HRSample[]; from: number; to: number; width: number; height: number }) {
   const cols = Math.floor(width / 14);
   const rows = Math.floor(height / 14);
-  const pad = 10;
-  let d = '';
-  let last: [number, number] | null = null;
-  if (samples.length > 1) {
-    const bpm = samples.map((s) => s.bpm);
-    const lo = Math.min(...bpm) - 12;
-    const hi = Math.max(...bpm) + 12;
-    const x = (ts: number) => ((ts - from) / (to - from)) * (width - pad);
-    const y = (v: number) => height - ((v - lo) / (hi - lo)) * height;
-    let prev = -Infinity;
-    for (const s of samples) {
-      const px = x(s.ts);
-      d += `${s.ts - prev > 5 ? 'M' : 'L'}${px.toFixed(1)},${y(s.bpm).toFixed(1)}`;
-      prev = s.ts;
-      last = [px, y(s.bpm)];
-    }
-  }
-  const area = last && d ? `${d}L${last[0]},${height}L${(((samples[0].ts - from) / (to - from)) * (width - pad)).toFixed(1)},${height}Z` : '';
+  const { line: d, area, last } = tracePaths(samples, from, to, width, height);
   return (
     <Svg width={width} height={height}>
       <Defs>
