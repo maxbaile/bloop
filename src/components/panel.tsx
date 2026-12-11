@@ -124,6 +124,11 @@ export function openTrend(metric: string, day?: string) {
   router.push({ pathname: "/trends", params: day && day !== todayKey() ? { metric, day } : { metric } });
 }
 
+/** Opens an activity's detail screen. */
+export function openActivity(w: { day: string; start: number; end: number }) {
+  router.push({ pathname: "/activity", params: { day: w.day, start: String(w.start), end: String(w.end) } });
+}
+
 /** Panel heading; with `trend`, the whole line opens that metric's trend view and ends in a chevron. */
 export function PanelTitle({
   icon,

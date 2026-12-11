@@ -14,6 +14,7 @@ import type {
   SkinSample,
   SleepSession,
   Workout,
+  WorkoutLabel,
 } from '@/lib/analytics/types';
 
 export type DB = SQLite.SQLiteDatabase;
@@ -78,6 +79,17 @@ const MIGRATION_9 = `
 CREATE TABLE IF NOT EXISTS manual_workout (start INTEGER PRIMARY KEY NOT NULL, end INTEGER NOT NULL, paused INTEGER NOT NULL) WITHOUT ROWID;
 `;
 
+/**
+ * The user's answers to "C'était quoi ?" on a workout (input to the analysis), on the span the
+ * workout had then: `kind` 'activity' | 'not', `type` its ActivityType / NotActivityType, `features`
+ * the bout's feature vector (JSON, activity-learn.ts) the k-NN learns from. Workouts answered "not
+ * an activity" are kept in `workout`, `hidden`, out of every list.
+ */
+const MIGRATION_10 = `
+CREATE TABLE IF NOT EXISTS workout_label (start INTEGER PRIMARY KEY NOT NULL, end INTEGER NOT NULL, kind TEXT NOT NULL, type TEXT NOT NULL, features TEXT, at INTEGER NOT NULL) WITHOUT ROWID;
+ALTER TABLE workout ADD COLUMN hidden INTEGER NOT NULL DEFAULT 0;
+`;
+
 const MIGRATIONS = [
   MIGRATION_1,
   MIGRATION_2,
@@ -88,6 +100,7 @@ const MIGRATIONS = [
   MIGRATION_7,
   MIGRATION_8,
   MIGRATION_9,
+  MIGRATION_10,
 ];
 
 const cache = new Map<string, Promise<DB>>();
@@ -211,18 +224,32 @@ export async function oldestHrTs(db: DB): Promise<number | null> {
  * shares the one connection, so a screen reading mid-transaction sees its uncommitted writes. With
  * delete-then-insert it could catch the day with no sleep at all; now it sees the old rows or the new.
  */
-export async function saveDay(db: DB, m: DayMetrics, sleeps: SleepSession[], workouts: Workout[]) {
+export async function saveDay(
+  db: DB,
+  m: DayMetrics,
+  sleeps: SleepSession[],
+  workouts: Workout[],
+  /** Bouts answered "not an activity": stored hidden. */
+  dismissed: Workout[] = [],
+) {
   const keep = (starts: number[]) => (starts.length ? `AND start NOT IN (${starts.map(() => '?').join(',')})` : '');
   await serialWrite(() => db.withTransactionAsync(async () => {
     await db.runAsync('INSERT OR REPLACE INTO day_metric (day, json) VALUES (?, ?)', m.day, JSON.stringify(m));
     for (const s of sleeps) {
       await db.runAsync('INSERT OR REPLACE INTO sleep_session (start, day, json) VALUES (?, ?, ?)', s.start, m.day, JSON.stringify(s));
     }
-    for (const w of workouts) {
-      await db.runAsync('INSERT OR REPLACE INTO workout (start, day, json) VALUES (?, ?, ?)', w.start, m.day, JSON.stringify(w));
+    const all = [...workouts, ...dismissed];
+    for (const w of all) {
+      await db.runAsync(
+        'INSERT OR REPLACE INTO workout (start, day, json, hidden) VALUES (?, ?, ?, ?)',
+        w.start,
+        m.day,
+        JSON.stringify(w),
+        w.dismissed ? 1 : 0,
+      );
     }
     const ss = sleeps.map((s) => s.start);
-    const ws = workouts.map((w) => w.start);
+    const ws = all.map((w) => w.start);
     await db.runAsync(`DELETE FROM sleep_session WHERE day = ? ${keep(ss)}`, m.day, ...ss);
     await db.runAsync(`DELETE FROM workout WHERE day = ? ${keep(ws)}`, m.day, ...ws);
   }));
@@ -254,7 +281,17 @@ export async function loadSleeps(db: DB, fromDay: string, toDay: string): Promis
 
 export async function loadWorkouts(db: DB, fromDay: string, toDay: string): Promise<(Workout & { day: string })[]> {
   const rows = await db.getAllAsync<{ day: string; json: string }>(
-    'SELECT day, json FROM workout WHERE day >= ? AND day <= ? ORDER BY start',
+    'SELECT day, json FROM workout WHERE day >= ? AND day <= ? AND hidden = 0 ORDER BY start',
+    fromDay,
+    toDay,
+  );
+  return rows.map((r) => ({ ...JSON.parse(r.json), day: r.day }));
+}
+
+/** Bouts answered (or classified) "not an activity". */
+export async function loadDismissed(db: DB, fromDay: string, toDay: string): Promise<(Workout & { day: string })[]> {
+  const rows = await db.getAllAsync<{ day: string; json: string }>(
+    'SELECT day, json FROM workout WHERE day >= ? AND day <= ? AND hidden = 1 ORDER BY start',
     fromDay,
     toDay,
   );
@@ -278,10 +315,58 @@ export async function loadManualWorkouts(db: DB, from: number, to: number): Prom
   );
 }
 
-/** Stores one workout row as is (demo: a timed activity scored from the live samples). */
+export async function deleteManualWorkout(db: DB, start: number) {
+  await serialWrite(() => db.runAsync('DELETE FROM manual_workout WHERE start = ?', start));
+}
+
+/** Stores one workout row as is (demo: a timed activity scored from the live samples, or relabelled). */
 export async function addWorkout(db: DB, day: string, w: Workout) {
   await serialWrite(() =>
-    db.runAsync('INSERT OR REPLACE INTO workout (start, day, json) VALUES (?, ?, ?)', w.start, day, JSON.stringify(w)),
+    db.runAsync(
+      'INSERT OR REPLACE INTO workout (start, day, json, hidden) VALUES (?, ?, ?, ?)',
+      w.start,
+      day,
+      JSON.stringify(w),
+      w.dismissed ? 1 : 0,
+    ),
+  );
+}
+
+export async function deleteWorkout(db: DB, start: number) {
+  await serialWrite(() => db.runAsync('DELETE FROM workout WHERE start = ?', start));
+}
+
+// ── Workout labels ───────────────────────────────────────────────────────────
+
+type LabelRow = { start: number; end: number; kind: string; type: string; features: string | null; at: number };
+
+export async function loadLabels(db: DB): Promise<WorkoutLabel[]> {
+  const rows = await db.getAllAsync<LabelRow>('SELECT start, end, kind, type, features, at FROM workout_label ORDER BY start');
+  return rows.map((r) => ({ ...r, features: r.features ? JSON.parse(r.features) : null }) as WorkoutLabel);
+}
+
+/** Stores an answer, replacing those it supersedes (`replaces`: their starts, see labelFor). */
+export async function saveLabel(db: DB, label: WorkoutLabel, replaces: number[] = []) {
+  await serialWrite(() =>
+    db.withTransactionAsync(async () => {
+      for (const start of replaces) await db.runAsync('DELETE FROM workout_label WHERE start = ?', start);
+      await db.runAsync(
+        'INSERT OR REPLACE INTO workout_label (start, end, kind, type, features, at) VALUES (?, ?, ?, ?, ?, ?)',
+        label.start,
+        label.end,
+        label.kind,
+        label.type,
+        label.features ? JSON.stringify(label.features) : null,
+        label.at,
+      );
+    }),
+  );
+}
+
+export async function deleteLabels(db: DB, starts: number[]) {
+  if (!starts.length) return;
+  await serialWrite(() =>
+    db.runAsync(`DELETE FROM workout_label WHERE start IN (${starts.map(() => '?').join(',')})`, ...starts),
   );
 }
 
@@ -298,7 +383,7 @@ export async function kvSet(db: DB, key: string, value: unknown) {
 
 export async function wipe(db: DB) {
   await db.execAsync(
-    'DELETE FROM hr; DELETE FROM rr; DELETE FROM gravity; DELETE FROM battery; DELETE FROM event; DELETE FROM day_metric; DELETE FROM sleep_session; DELETE FROM workout; DELETE FROM manual_workout; DELETE FROM journal; DELETE FROM skin; DELETE FROM metric; DELETE FROM raw_frame; DELETE FROM kv WHERE key LIKE \'diag%\';',
+    'DELETE FROM hr; DELETE FROM rr; DELETE FROM gravity; DELETE FROM battery; DELETE FROM event; DELETE FROM day_metric; DELETE FROM sleep_session; DELETE FROM workout; DELETE FROM manual_workout; DELETE FROM workout_label; DELETE FROM journal; DELETE FROM skin; DELETE FROM metric; DELETE FROM raw_frame; DELETE FROM kv WHERE key LIKE \'diag%\';',
   );
 }
 

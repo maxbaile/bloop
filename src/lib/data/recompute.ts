@@ -6,14 +6,23 @@ import { analyzeDay, SLEEP_CONFIRM, type DayHistory } from '@/lib/analytics/engi
 import { effectiveMaxHr } from '@/lib/analytics/strain';
 import type { DayMetrics, Profile, SleepSession } from '@/lib/analytics/types';
 import { addDays, dayBounds, daysBetween } from '@/lib/dates';
-import { eventTimes, loadDays, loadManualWorkouts, loadSleeps, loadStreams, saveDay, type DB } from '@/lib/db/database';
+import {
+  eventTimes,
+  loadDays,
+  loadLabels,
+  loadManualWorkouts,
+  loadSleeps,
+  loadStreams,
+  saveDay,
+  type DB,
+} from '@/lib/db/database';
 import { EventNum } from '@/lib/protocol/parse';
 
 const HISTORY_DAYS = 30;
 const LOOKBACK = 12 * 3600;
 
 /** Robust observed peak: the 2nd-highest daily max over the history (one artifact can't win). */
-function observedPeak(days: DayMetrics[]): number | null {
+export function observedPeak(days: DayMetrics[]): number | null {
   const maxes = days.map((d) => d.maxHr).filter((v): v is number => v !== null).sort((a, b) => b - a);
   return maxes.length >= 2 ? maxes[1] : null;
 }
@@ -39,6 +48,7 @@ export async function recomputeDays(
   seenAwakeAt: number | null = null,
 ): Promise<void> {
   const keys = daysBetween(fromDay, toDay);
+  const labels = await loadLabels(db);
   for (let i = 0; i < keys.length; i++) {
     const day = keys[i];
     const [dayStart, dayEnd] = dayBounds(day);
@@ -67,10 +77,11 @@ export async function recomputeDays(
       alarms,
       seenAwakeAt,
       manual,
+      labels,
     });
     // Yield between days so the UI thread stays responsive during long recomputes.
     await new Promise((r) => setTimeout(r, 0));
-    await saveDay(db, result.metrics, result.sleeps, result.workouts);
+    await saveDay(db, result.metrics, result.sleeps, result.workouts, result.dismissed);
   }
   onProgress?.(keys.length, keys.length);
 }

@@ -160,3 +160,44 @@ export function ZoneBar({ hr, maxHr }: { hr: number | null; maxHr: number }) {
     </View>
   );
 }
+
+/** "05:12", "1:02:40": seconds as a stopwatch reads them. */
+export function stopwatch(sec: number): string {
+  const h = Math.floor(sec / 3600);
+  const m = Math.floor((sec % 3600) / 60);
+  const s = sec % 60;
+  const p = (n: number) => String(n).padStart(2, '0');
+  return h ? `${h}:${p(m)}:${p(s)}` : `${p(m)}:${p(s)}`;
+}
+
+/** Time in each %HRmax zone (seconds, zone 1 first), as WHOOP's activity details. */
+export function ZoneTimes({ zones, title = true }: { zones: number[]; title?: boolean }) {
+  const top = Math.max(1, ...zones);
+  return (
+    <View style={{ gap: S.sm }}>
+      {title && <Text style={[caps(11), { color: C.text2, letterSpacing: 1.2 }]}>Temps par zone</Text>}
+      {zones.map((t, i) => (
+        <View key={i} style={{ flexDirection: 'row', alignItems: 'center', gap: S.sm }}>
+          <Text numberOfLines={1} style={{ width: 104, color: t ? ZONE_COLORS[i] : C.text3, fontSize: 12, fontWeight: '600' }}>
+            {`Zone ${i + 1}`}
+            <Text style={{ color: C.text3, fontWeight: '400' }}>{` ${ZONE_RANGES[i].replace(' %', '')}`}</Text>
+          </Text>
+          <View style={{ flex: 1, height: 8, borderRadius: 4, backgroundColor: '#2A3136' }}>
+            <View style={{ width: `${(t / top) * 100}%`, height: 8, borderRadius: 4, backgroundColor: ZONE_COLORS[i] }} />
+          </View>
+          <Text
+            style={{
+              width: 52,
+              textAlign: 'right',
+              color: t ? C.text : C.text3,
+              fontSize: 13,
+              fontWeight: '600',
+              fontVariant: ['tabular-nums'],
+            }}>
+            {stopwatch(Math.round(t))}
+          </Text>
+        </View>
+      ))}
+    </View>
+  );
+}

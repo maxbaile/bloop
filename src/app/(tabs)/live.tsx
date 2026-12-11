@@ -9,6 +9,7 @@ import {
   LiveHrHeader,
   ZONE_COLORS,
   ZoneBar,
+  ZoneTimes,
 } from "@/components/live-hr";
 import { caps } from "@/components/panel";
 import { Ring } from "@/components/ring";
@@ -457,7 +458,7 @@ function ActivityView({
       </View>
 
       {done ? (
-        <ZoneTimes a={a} maxHr={maxHr} />
+        <ZoneTimes zones={zoneSeconds(a.samples, maxHr)} />
       ) : (
         <View style={{ gap: S.md }}>
           <View
@@ -575,70 +576,6 @@ function ActivityView({
         </View>
       )}
     </>
-  );
-}
-
-/** After the session: time in each %HRmax zone, as WHOOP's activity details. */
-function ZoneTimes({ a, maxHr }: { a: Activity; maxHr: number }) {
-  const secs = zoneSeconds(a.samples, maxHr);
-  const top = Math.max(1, ...secs);
-  const ranges = ["50–60 %", "60–70 %", "70–80 %", "80–90 %", "90–100 %"];
-  return (
-    <View style={{ gap: S.sm }}>
-      <Text style={[caps(11), { color: C.text2, letterSpacing: 1.2 }]}>
-        Temps par zone
-      </Text>
-      {secs.map((t, i) => (
-        <View
-          key={i}
-          style={{ flexDirection: "row", alignItems: "center", gap: S.sm }}
-        >
-          <Text
-            numberOfLines={1}
-            style={{
-              width: 104,
-              color: t ? ZONE_COLORS[i] : C.text3,
-              fontSize: 12,
-              fontWeight: "600",
-            }}
-          >
-            {`Zone ${i + 1}`}
-            <Text
-              style={{ color: C.text3, fontWeight: "400" }}
-            >{` ${ranges[i].replace(" %", "")}`}</Text>
-          </Text>
-          <View
-            style={{
-              flex: 1,
-              height: 8,
-              borderRadius: 4,
-              backgroundColor: "#2A3136",
-            }}
-          >
-            <View
-              style={{
-                width: `${(t / top) * 100}%`,
-                height: 8,
-                borderRadius: 4,
-                backgroundColor: ZONE_COLORS[i],
-              }}
-            />
-          </View>
-          <Text
-            style={{
-              width: 44,
-              textAlign: "right",
-              color: t ? C.text : C.text3,
-              fontSize: 13,
-              fontWeight: "600",
-              fontVariant: ["tabular-nums"],
-            }}
-          >
-            {clock(Math.round(t))}
-          </Text>
-        </View>
-      ))}
-    </View>
   );
 }
 

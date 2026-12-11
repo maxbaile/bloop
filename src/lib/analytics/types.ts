@@ -65,7 +65,27 @@ export type Workout = {
   zones: number[];
   /** Timed by hand in Live rather than detected. */
   manual?: true;
+  /** Kind of activity, when the user said (or similar labelled bouts say, `labelled: 'auto'`). */
+  type?: ActivityType;
+  /** Not an activity (stored apart, kept out of the lists): what it was instead. */
+  dismissed?: NotActivityType;
+  /** Who classified it: the user, or the learned labels (activity-learn.ts). Absent: unconfirmed. */
+  labelled?: 'user' | 'auto';
+  /** Unconfirmed detected bout: the answer similar labelled bouts point to, not applied. */
+  suggest?: LabelAnswer;
+  /** Detected bout: its feature vector (activity-learn.ts), saved with the user's label. */
+  features?: number[];
 };
+
+export type ActivityType = 'walk' | 'run' | 'cycle' | 'strength' | 'team' | 'other';
+export type NotActivityType = 'shower' | 'drive' | 'chores' | 'other';
+/** The user's answer to "C'était quoi ?". */
+export type LabelAnswer = { kind: 'activity'; type: ActivityType } | { kind: 'not'; type: NotActivityType };
+/**
+ * A stored answer, on the span the workout had when answered (unix s). Matched to the bouts of a
+ * later analysis by overlap (labelFor), since bout edges move a little on recompute.
+ */
+export type WorkoutLabel = LabelAnswer & { start: number; end: number; features: number[] | null; at: number };
 
 /** An activity timed by hand in Live (unix s). `paused`: seconds paused, informative only. */
 export type ManualSpan = { start: number; end: number; paused: number };

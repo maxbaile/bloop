@@ -6,8 +6,11 @@
  *  - Sleep & recovery of day D come from the main sleep that ENDS on D.
  *  - Strain, calories and zones of day D cover local midnight → midnight (or now).
  *  - Workouts of day D: the sessions timed by hand in Live that START on D, plus the detected ones
- *    that overlap no timed session.
+ *    that overlap no timed session, labelled with the user's answers (activity-learn.ts). Bouts
+ *    answered "not an activity" are returned apart (`dismissed`); a drive's HR is a sensor artifact
+ *    (a still, steering wrist inflates the optical HR) and is left out of the day's load.
  */
+import { boutFeatures, labelWorkouts } from './activity-learn';
 import { baselineStatus, recoveryScore, rollingBaseline } from './recovery';
 import { anchorRR } from './hrv';
 import { detectSleep } from './sleep';
@@ -25,6 +28,7 @@ import type {
   SkinSample,
   SleepSession,
   Workout,
+  WorkoutLabel,
 } from './types';
 import { nightRespRate, nightSkinRaw } from './vitals';
 
@@ -55,13 +59,25 @@ export type DayInput = {
    * Scored from `hr`: one running past the loaded streams (an hour after midnight) is cut there.
    */
   manual?: ManualSpan[];
+  /**
+   * The user's answers to "C'était quoi ?", all of them: those overlapping this day's bouts apply
+   * to them, every one with features trains the k-NN that classifies the unanswered ones.
+   */
+  labels?: WorkoutLabel[];
 };
 
 export type DayResult = {
   metrics: DayMetrics;
   sleeps: SleepSession[];
   workouts: Workout[];
+  /** Detected bouts answered (or classified) "not an activity": stored apart, never listed. */
+  dismissed: Workout[];
 };
+
+/** Spans of `hr` removed (half-open [start, end)). */
+function without(hr: HRSample[], spans: [number, number][]): HRSample[] {
+  return spans.length ? hr.filter((s) => !spans.some(([a, b]) => s.ts >= a && s.ts < b)) : hr;
+}
 
 const LOOKBACK = 12 * 3600;
 /** Data after midnight read to confirm a sleep that ends late in the evening is over. */
@@ -201,28 +217,43 @@ export function analyzeDay(input: DayInput): DayResult {
     rhrBaseline,
   });
 
-  // Strain & energy over the calendar day.
   const dayHr = window(input.hr, dayStart, until);
-  const bpm = dayHr.map((s) => s.bpm);
   const rhrForLoad =
-    restingHr ?? (rhrBaseline ? Math.round(rhrBaseline.mean) : null) ?? Math.round(percentile(bpm, 5) ?? 60);
-  const dayStrain = dayHr.length > 0 ? Math.round(strain(dayHr, rhrForLoad, maxHr) * 10) / 10 : null;
+    restingHr ??
+    (rhrBaseline ? Math.round(rhrBaseline.mean) : null) ??
+    Math.round(percentile(dayHr.map((s) => s.bpm), 5) ?? 60);
   const dayGravity = window(input.gravity, dayStart, until);
+  const manual = (input.manual ?? []).filter((m) => m.start < until && m.end > dayStart);
+  const classified = labelWorkouts(
+    withManual(
+      manual
+        .filter((m) => m.start >= dayStart && m.start < dayEnd)
+        .map((m) => manualWorkout(input.hr, m, rhrForLoad, maxHr, profile))
+        .filter((w): w is Workout => w !== null),
+      detectWorkouts(dayHr, rhrForLoad, maxHr, profile, dayGravity).map((w) => {
+        const features = boutFeatures(dayHr, dayGravity, w.start, w.end, rhrForLoad, maxHr, dayStart);
+        return features ? { ...w, features } : w;
+      }),
+      manual,
+    ),
+    input.labels ?? [],
+  );
+  const workouts = classified.filter((w) => !w.dismissed);
+  const dismissed = classified.filter((w) => w.dismissed);
+  // Also a timed session the day doesn't own (started the evening before, ran past midnight), and
+  // the dismissed bouts: their HR was raised for a reason that is not stress (as before the answer).
+  const workoutSpans = [...classified, ...manual].map((w): [number, number] => [w.start, w.end]);
+
+  // Strain & energy over the calendar day, without the HR of drives: an artifact, not load.
+  const artifacts = dismissed.filter((w) => w.dismissed === 'drive').map((w): [number, number] => [w.start, w.end]);
+  const loadHr = without(dayHr, artifacts);
+  const bpm = loadHr.map((s) => s.bpm);
+  const dayStrain = loadHr.length > 0 ? Math.round(strain(loadHr, rhrForLoad, maxHr) * 10) / 10 : null;
   // Calories bill effort in walking minutes only: a drive or fidgeting at a high HR is not exercise.
   // A session timed by hand counts whole: the user said they were exercising (weights barely walk).
+  // A drive's seconds, without HR here, are billed at BMR.
   const isWalking = walkingByMinute(dayGravity, dayStart, until);
-  const manual = (input.manual ?? []).filter((m) => m.start < until && m.end > dayStart);
   const effort = (ts: number) => isWalking(ts) || manual.some((m) => ts >= m.start && ts < m.end);
-  const workouts = withManual(
-    manual
-      .filter((m) => m.start >= dayStart && m.start < dayEnd)
-      .map((m) => manualWorkout(input.hr, m, rhrForLoad, maxHr, profile))
-      .filter((w): w is Workout => w !== null),
-    detectWorkouts(dayHr, rhrForLoad, maxHr, profile, dayGravity),
-    manual,
-  );
-  // Also a timed session the day doesn't own (started the evening before, ran past midnight).
-  const workoutSpans = [...workouts, ...manual].map((w): [number, number] => [w.start, w.end]);
 
   // Stress reference: the awake resting HR, averaged over recent days once there are three.
   const awakeRestHr = awakeRestingHr(
@@ -252,10 +283,10 @@ export function analyzeDay(input: DayInput): DayResult {
     sleepMinutes: main ? Math.round(main.asleep + napMinutes) : null,
     hrv,
     restingHr,
-    calories: Math.round(calories(dayHr, profile, rhrForLoad, maxHr, until - dayStart, effort)),
+    calories: Math.round(calories(loadHr, profile, rhrForLoad, maxHr, until - dayStart, effort)),
     avgHr: bpm.length ? Math.round(mean(bpm)!) : null,
     maxHr: max(bpm),
-    zones: zoneSeconds(dayHr, maxHr),
+    zones: zoneSeconds(loadHr, maxHr),
     baselineStatus: baselineStatus(hrvBaseline?.n ?? 0),
     nightsOfData,
     awakeRestHr,
@@ -280,5 +311,5 @@ export function analyzeDay(input: DayInput): DayResult {
         : null,
   };
 
-  return { metrics, sleeps, workouts };
+  return { metrics, sleeps, workouts, dismissed };
 }

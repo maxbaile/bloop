@@ -81,7 +81,7 @@ export async function seedDemo(db: DB, profile: Profile, onProgress?: (done: num
         }
       : cur;
     prev = cur;
-    const { metrics, sleeps, workouts } = analyzeDay({
+    const { metrics, sleeps, workouts, dismissed } = analyzeDay({
       day,
       dayStart: d.dayStart,
       dayEnd: d.dayStart + 86400,
@@ -91,7 +91,7 @@ export async function seedDemo(db: DB, profile: Profile, onProgress?: (done: num
       maxHr,
       history,
     });
-    await saveDay(db, metrics, sleeps, workouts);
+    await saveDay(db, metrics, sleeps, workouts, dismissed);
     if (i < plan.length - 1) {
       const rand = rng(77 + i);
       const r = ((metrics.recovery ?? 50) - 50) / 50;

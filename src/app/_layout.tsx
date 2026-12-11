@@ -64,6 +64,7 @@ export default function RootLayout() {
           <Stack.Screen name="(tabs)" />
           <Stack.Screen name="recovery" options={detail} />
           <Stack.Screen name="strain" options={detail} />
+          <Stack.Screen name="activity" options={detail} />
           <Stack.Screen name="sleep" options={detail} />
           <Stack.Screen name="stress" options={detail} />
           <Stack.Screen name="trends" options={detail} />
