@@ -11,6 +11,9 @@ import { useLiveStress } from '@/hooks/use-live-stress';
 import { stressLevel } from '@/lib/analytics/stress';
 import { C, S } from '@/theme';
 
+/** One decimal, French comma. */
+const dec = (v: number) => v.toFixed(1).replace('.', ',');
+
 /** 4 s in, 6 s out: 6 breaths/min, the slow "resonance" pace that raises HRV and calms the heart. */
 const INHALE_MS = 4000;
 const EXHALE_MS = 6000;
@@ -105,7 +108,7 @@ export default function Breathe() {
       <View style={{ flexDirection: 'row', gap: S.md }}>
         <Tile style={{ flex: 1, gap: 2 }}>
           <Text style={[caps(11), { color: C.text2 }]}>Stress</Text>
-          <Text style={[bigNum, { color }]}>{live.value === null ? '—' : live.value.toFixed(1)}</Text>
+          <Text style={[bigNum, { color }]}>{live.value === null ? '—' : dec(live.value)}</Text>
         </Tile>
         <Tile style={{ flex: 1, gap: 2 }}>
           <Text style={[caps(11), { color: C.text2 }]}>FC</Text>
@@ -117,7 +120,7 @@ export default function Breathe() {
         <Tile style={{ gap: S.sm }}>
           <Text style={[caps(12), { color: C.text }]}>Résultat</Text>
           <Text style={{ color: C.text2, fontSize: 15, lineHeight: 21 }}>
-            Stress {start.stress?.toFixed(1) ?? '—'} → {end.stress?.toFixed(1) ?? '—'} · FC {start.hr ?? '—'} → {end.hr ?? '—'} bpm
+            Stress {start.stress == null ? '—' : dec(start.stress)} → {end.stress == null ? '—' : dec(end.stress)} · FC {start.hr ?? '—'} → {end.hr ?? '—'} bpm
           </Text>
         </Tile>
       )}
