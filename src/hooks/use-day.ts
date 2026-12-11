@@ -4,7 +4,7 @@ import { mean } from '@/lib/analytics/stats';
 import type { DayMetrics, HRSample, SleepSession, Workout } from '@/lib/analytics/types';
 import { addDays, dayBounds } from '@/lib/dates';
 import { currentDb } from '@/lib/data/repo';
-import { hrRange, journalFor, loadDays, loadSleeps, loadWorkouts } from '@/lib/db/database';
+import { hrRange, journalFor, loadDays, loadDismissed, loadSleeps, loadWorkouts } from '@/lib/db/database';
 import { useApp } from '@/lib/store';
 
 export type DayData = {
@@ -12,7 +12,9 @@ export type DayData = {
   metrics: DayMetrics | null;
   sleep: SleepSession | null;
   naps: SleepSession[];
-  workouts: Workout[];
+  workouts: (Workout & { day: string })[];
+  /** Bouts answered (or classified) "not an activity". */
+  dismissed: (Workout & { day: string })[];
   /** 7 days ending at `day` (oldest first); null entries for days without data. */
   week: (DayMetrics | null)[];
   weekKeys: string[];
@@ -37,10 +39,11 @@ export function useDay(day: string, withHr = false): { data: DayData | null; loa
       setLoading(true);
       const db = await currentDb();
       const weekKeys = Array.from({ length: 7 }, (_, i) => addDays(day, i - 6));
-      const [days, sleeps, workouts, history, journal] = await Promise.all([
+      const [days, sleeps, workouts, dismissed, history, journal] = await Promise.all([
         loadDays(db, weekKeys[0], day),
         loadSleeps(db, day, day),
         loadWorkouts(db, day, day),
+        loadDismissed(db, day, day),
         loadDays(db, addDays(day, -30), addDays(day, -1)),
         journalFor(db, day),
       ]);
@@ -60,6 +63,7 @@ export function useDay(day: string, withHr = false): { data: DayData | null; loa
         sleep: main,
         naps: sleeps.filter((s) => s.isNap),
         workouts,
+        dismissed,
         week: weekKeys.map((k) => byDay.get(k) ?? null),
         weekKeys,
         avg30,

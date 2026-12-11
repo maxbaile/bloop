@@ -7,7 +7,7 @@ import { GestureDetector, usePanGesture } from 'react-native-gesture-handler';
 import Animated, { cancelAnimation, Easing, useAnimatedStyle, useSharedValue, withRepeat, withTiming } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { caps, openTrend, Trend } from '@/components/panel';
+import { caps, openActivity, openTrend, Trend } from '@/components/panel';
 import { Ring } from '@/components/ring';
 import { StrainRecoveryChart } from '@/components/strain-recovery-chart';
 import { STRESS_COLOR, STRESS_LABEL } from '@/components/stress';
@@ -19,6 +19,7 @@ import { useLiveStress } from '@/hooks/use-live-stress';
 import { useNow, useToday } from '@/hooks/use-now';
 import { useSleepHabits } from '@/hooks/use-tonight';
 import { useUsual } from '@/hooks/use-usual';
+import { unconfirmed, workoutIcon, workoutName } from '@/lib/analytics/activity-view';
 import { clockMinutes, clockOf, lastStress, outlook, tonight, type Tonight } from '@/lib/analytics/home-view';
 import { JOURNAL_QUESTIONS } from '@/lib/analytics/journal';
 import { strainTarget } from '@/lib/analytics/recovery';
@@ -127,7 +128,7 @@ export default function Home() {
 
       <OutlookRow evening={evening} text={outlook({ recovery: m?.recovery ?? null, strain: m?.strain ?? null, evening, tonight: plan })} />
 
-      <Activities data={data} onSleep={() => open('/sleep')} onStrain={() => open('/strain')} />
+      <Activities data={data} onSleep={() => open('/sleep')} />
 
       {plan && <TonightTile plan={plan} alarm={alarm.enabled ? (alarm.window ? `Fenêtre ${alarm.window} min` : 'Heure exacte') : null} />}
 
@@ -503,16 +504,20 @@ function OutlookRow({ evening, text }: { evening: boolean; text: string }) {
   );
 }
 
-function Activities({
-  data,
-  onSleep,
-  onStrain,
-}: {
-  data: ReturnType<typeof useDay>['data'];
-  onSleep: () => void;
-  onStrain: () => void;
-}) {
-  const rows: { key: string; chip: string; color: string; icon: SFSymbol; value: string; title: string; start: number; end: number; onPress?: () => void }[] = [];
+function Activities({ data, onSleep }: { data: ReturnType<typeof useDay>['data']; onSleep: () => void }) {
+  const rows: {
+    key: string;
+    chip: string;
+    color: string;
+    icon: SFSymbol;
+    value: string;
+    title: string;
+    /** Under the title: a detected activity not classified yet. */
+    hint?: string;
+    start: number;
+    end: number;
+    onPress?: () => void;
+  }[] = [];
   if (data?.sleep)
     rows.push({ key: 's', chip: '#6C8DAA', color: C.sleep, icon: 'moon.fill', value: hhmm(data.sleep.asleep), title: 'Sommeil', start: data.sleep.start, end: data.sleep.end, onPress: onSleep });
   data?.naps.forEach((n) =>
@@ -523,12 +528,13 @@ function Activities({
       key: `w${w.start}`,
       chip: C.strain,
       color: C.strain,
-      icon: 'figure.run',
+      icon: workoutIcon(w),
       value: w.strain.toFixed(1).replace('.', ','),
-      title: 'Activité',
+      title: workoutName(w),
+      hint: unconfirmed(w) ? 'À confirmer' : undefined,
       start: w.start,
       end: w.end,
-      onPress: onStrain,
+      onPress: () => openActivity(w),
     }),
   );
   return (
@@ -557,7 +563,12 @@ function Activities({
             <Icon name={r.icon} size={15} color={C.text} />
             <Text style={{ color: C.text, fontSize: 19, fontWeight: '700', fontVariant: ['tabular-nums'] }}>{r.value}</Text>
           </View>
-          <Text style={[caps(13), { color: C.text, flex: 1 }]}>{r.title}</Text>
+          <View style={{ flex: 1, gap: 2 }}>
+            <Text numberOfLines={1} style={[caps(13), { color: C.text }]}>
+              {r.title}
+            </Text>
+            {r.hint && <Text style={{ color: C.text2, fontSize: 11 }}>{r.hint}</Text>}
+          </View>
           <View style={{ alignItems: 'flex-end', gap: 2 }}>
             <Text style={{ color: C.text2, fontSize: 12, fontWeight: '600', fontVariant: ['tabular-nums'] }}>{clock(r.start)}</Text>
             <Text style={{ color: C.text2, fontSize: 12, fontWeight: '600', fontVariant: ['tabular-nums'] }}>{clock(r.end)}</Text>

@@ -1,5 +1,5 @@
 import { Stack, useLocalSearchParams } from "expo-router";
-import { Text, useWindowDimensions, View } from "react-native";
+import { Pressable, Text, useWindowDimensions, View } from "react-native";
 
 import { WeekBars } from "@/components/charts";
 import { HrDayChart } from "@/components/hr-day-chart";
@@ -10,15 +10,17 @@ import {
   Insight,
   MetricPanel,
   type MetricRow,
+  openActivity,
   Panel,
   PanelTitle,
   Trend,
   VsUsual,
 } from "@/components/panel";
 import { ScoreRing } from "@/components/score-ring";
-import { Screen } from "@/components/ui";
+import { Icon, Screen } from "@/components/ui";
 import { useDay } from "@/hooks/use-day";
 import { useUsual } from "@/hooks/use-usual";
+import { answerName, unconfirmed, workoutName } from "@/lib/analytics/activity-view";
 import { strainTarget } from "@/lib/analytics/recovery";
 import { strainInsight, zoneGroups } from "@/lib/analytics/strain-view";
 import { clock, dayBounds, hhmm, todayKey, weekdayLetter } from "@/lib/dates";
@@ -101,9 +103,11 @@ export default function StrainScreen() {
           <Panel style={{ gap: 0 }}>
             <PanelTitle icon="figure.run">Activités</PanelTitle>
             {data!.workouts.map((w, i) => (
-              <View
+              <Pressable
                 key={w.start}
-                style={{
+                onPress={() => openActivity(w)}
+                accessibilityRole="button"
+                style={({ pressed }) => ({
                   flexDirection: "row",
                   alignItems: "center",
                   gap: S.md,
@@ -111,7 +115,8 @@ export default function StrainScreen() {
                   borderTopWidth: i ? 1 : 0,
                   borderTopColor: "rgba(255,255,255,0.06)",
                   marginTop: i ? 0 : S.sm,
-                }}
+                  opacity: pressed ? 0.7 : 1,
+                })}
               >
                 <View style={{ width: 48, height: 40, borderRadius: 6, backgroundColor: C.strain, alignItems: "center", justifyContent: "center" }}>
                   <Text style={{ color: C.text, fontSize: 17, fontWeight: "800", fontVariant: ["tabular-nums"] }}>
@@ -119,7 +124,10 @@ export default function StrainScreen() {
                   </Text>
                 </View>
                 <View style={{ flex: 1, gap: 3 }}>
-                  <Text style={[caps(11), { color: C.text }]}>{w.manual ? "Séance chronométrée" : "Séance"}</Text>
+                  <Text style={[caps(11), { color: C.text }]}>
+                    {workoutName(w)}
+                    {unconfirmed(w) ? <Text style={{ color: C.text2 }}>{" · À confirmer"}</Text> : null}
+                  </Text>
                   <Text style={{ color: C.text2, fontSize: 12, fontVariant: ["tabular-nums"] }}>
                     {`${hhmm((w.end - w.start) / 60)} · moy. ${w.avgHr} bpm · ${w.calories} kcal`}
                   </Text>
@@ -127,7 +135,42 @@ export default function StrainScreen() {
                 <Text style={{ color: C.text2, fontSize: 12, fontVariant: ["tabular-nums"] }}>
                   {`${clock(w.start)}\n${clock(w.end)}`}
                 </Text>
-              </View>
+                <Icon name="chevron.right" size={11} color={C.text3} />
+              </Pressable>
+            ))}
+          </Panel>
+        )}
+
+        {(data?.dismissed.length ?? 0) > 0 && (
+          <Panel style={{ gap: 0 }}>
+            <PanelTitle icon="xmark.circle">Pas des activités</PanelTitle>
+            {data!.dismissed.map((w, i) => (
+              <Pressable
+                key={w.start}
+                onPress={() => openActivity(w)}
+                accessibilityRole="button"
+                style={({ pressed }) => ({
+                  flexDirection: "row",
+                  alignItems: "center",
+                  gap: S.md,
+                  paddingVertical: S.md,
+                  borderTopWidth: i ? 1 : 0,
+                  borderTopColor: "rgba(255,255,255,0.06)",
+                  marginTop: i ? 0 : S.sm,
+                  opacity: pressed ? 0.7 : 1,
+                })}
+              >
+                <View style={{ flex: 1, gap: 3 }}>
+                  <Text style={[caps(11), { color: C.text2 }]}>
+                    {answerName({ kind: "not", type: w.dismissed! })}
+                    {w.labelled === "auto" ? <Text style={{ color: C.text3 }}>{" · Classée automatiquement"}</Text> : null}
+                  </Text>
+                  <Text style={{ color: C.text3, fontSize: 12, fontVariant: ["tabular-nums"] }}>
+                    {`${clock(w.start)} – ${clock(w.end)} · ${w.dismissed === "drive" ? "écartée du Strain" : "comptée dans la journée"}`}
+                  </Text>
+                </View>
+                <Icon name="chevron.right" size={11} color={C.text3} />
+              </Pressable>
             ))}
           </Panel>
         )}

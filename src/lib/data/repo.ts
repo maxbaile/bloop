@@ -5,14 +5,29 @@
 import { AppState } from 'react-native';
 
 import { effectiveMaxHr } from '@/lib/analytics/strain';
-import type { HRSample, ManualSpan, Profile } from '@/lib/analytics/types';
+import { labelFor, withAnswer } from '@/lib/analytics/activity-learn';
+import type { HRSample, LabelAnswer, ManualSpan, Profile, Workout } from '@/lib/analytics/types';
 import { manualWorkout } from '@/lib/analytics/workouts';
 import { DEFAULT_ALARM, type AlarmSettings } from '@/lib/alarm';
 import { exportToHealth, noteDaysRecomputed } from '@/lib/health';
 import { afterRecompute, refreshScheduled, requestPermission } from '@/lib/notifications';
 import { DEFAULT_NOTIF, type NotifSettings } from '@/lib/notifications/messages';
 import { addDays, dayKeyOfTs, todayKey } from '@/lib/dates';
-import { addManualWorkout, addWorkout, kvGet, kvSet, loadDays, oldestHrTs, openDb, type DB } from '@/lib/db/database';
+import {
+  addManualWorkout,
+  addWorkout,
+  deleteLabels,
+  deleteManualWorkout,
+  deleteWorkout,
+  kvGet,
+  kvSet,
+  loadDays,
+  loadLabels,
+  oldestHrTs,
+  openDb,
+  saveLabel,
+  type DB,
+} from '@/lib/db/database';
 import { seedDemo } from '@/lib/demo/seed';
 import { bumpData, getState, log, setState, type Mode } from '@/lib/store';
 
@@ -90,8 +105,8 @@ function lastSeenAwake(): number | null {
   return seenAwakeAt;
 }
 
-/** Bump when the engine gains a metric that past days should get (2: night vitals, 3: HR-anchored R-R, 4: beat continuity, 5: awake-in-bed edges, 3-h night, 6: HR coverage required, 7: workouts need motion, naps need a resting HR, 8: awake stress reference, calories billed on motion, 9: activity HR must drop when the wrist stops, 10: fidgeting is not activity for stress, 11: sleep stages from a model fitted on PSG, 12: awake-in-bed edges by their share of awake blocks, 13: activities and calories from walking minutes, not a moving wrist, 14: activities timed in Live are workouts, billed as effort and kept out of stress; detected activities need 15 min and an activity Strain of 8, as WHOOP). */
-const ANALYTICS_VERSION = 14;
+/** Bump when the engine gains a metric that past days should get (2: night vitals, 3: HR-anchored R-R, 4: beat continuity, 5: awake-in-bed edges, 3-h night, 6: HR coverage required, 7: workouts need motion, naps need a resting HR, 8: awake stress reference, calories billed on motion, 9: activity HR must drop when the wrist stops, 10: fidgeting is not activity for stress, 11: sleep stages from a model fitted on PSG, 12: awake-in-bed edges by their share of awake blocks, 13: activities and calories from walking minutes, not a moving wrist, 14: activities timed in Live are workouts, billed as effort and kept out of stress; detected activities need 15 min and an activity Strain of 8, as WHOOP, 15: workouts carry the user's answers and learned ones; a drive's HR leaves the day's load). */
+const ANALYTICS_VERSION = 15;
 
 /** Recompute the last 30 days once after an engine upgrade, else from `fallbackDay`. */
 export async function recomputeAfterUpgrade(fallbackDay: string) {
@@ -102,8 +117,11 @@ export async function recomputeAfterUpgrade(fallbackDay: string) {
   await kvSet(db, 'analyticsVersion', ANALYTICS_VERSION);
 }
 
-/** Recompute [fromDay, today] on the strap DB, serialized so overlapping triggers queue up. */
-export async function recompute(fromDay?: string) {
+/**
+ * Recompute [fromDay, today] on the strap DB (at most the last 30 days), serialized so overlapping
+ * triggers queue up. `only`: just `fromDay`, however old (an answer about an old activity).
+ */
+export async function recompute(fromDay?: string, only = false) {
   const run = async () => {
     if (getState().mode !== 'strap') return;
     const db = await openDb('bloop.db');
@@ -114,18 +132,19 @@ export async function recompute(fromDay?: string) {
       from = dayKeyOfTs(oldest);
     }
     const floor = addDays(todayKey(), -30);
-    if (from < floor) from = floor;
+    if (from < floor && !only) from = floor;
+    const to = only ? from : todayKey();
     const t0 = Date.now();
     await recomputeDays(
       db,
       from,
-      todayKey(),
+      to,
       getState().profile,
       undefined,
       (done, total) => setState({ recompute: done < total ? { done, total } : null }),
       lastSeenAwake(),
     );
-    log(`Analyse ${from} → aujourd'hui en ${Date.now() - t0} ms`);
+    log(`Analyse ${from} → ${only ? from : "aujourd'hui"} en ${Date.now() - t0} ms`);
     await noteDaysRecomputed(db, from);
     bumpData();
     await afterRecompute().catch((e) => log(`Notifications : ${(e as Error).message}`));
@@ -162,6 +181,47 @@ export async function saveManualActivity(span: ManualSpan, samples: HRSample[], 
   const w = manualWorkout(samples, span, restingHr, effectiveMaxHr(profile), profile);
   if (w) await addWorkout(db, day, w);
   bumpData();
+}
+
+/**
+ * Saves the user's answer about a workout as a label (replacing the one it supersedes) that the
+ * engine applies, and re-scores from its day (strap; the recompute runs on). A day older than the
+ * 30-day window is re-scored alone.
+ */
+export async function labelWorkout(w: Workout & { day: string }, answer: LabelAnswer) {
+  const mode = getState().mode;
+  const db = await currentDb();
+  const label = {
+    ...answer,
+    start: w.start,
+    end: w.end,
+    // Only detected bouts train the k-NN: a timed session is a different population.
+    features: w.manual ? null : (w.features ?? null),
+    at: nowS(),
+  };
+  const stored = await loadLabels(db);
+  const replaces = stored.filter((l) => labelFor(w, [l])).map((l) => l.start);
+  await saveLabel(db, label, replaces);
+  // The row takes the answer at once (demo: the day is never recomputed); in strap mode the
+  // recompute then re-scores the day, and the following ones whose k-NN the answer may change.
+  const { day: _, ...row } = w;
+  await addWorkout(db, w.day, withAnswer(row, answer, 'user'));
+  bumpData();
+  if (mode !== 'strap') return;
+  const old = w.day < addDays(todayKey(), -30);
+  recompute(w.day, old).catch((e) => log(`Analyse après la réponse échouée : ${(e as Error).message}`));
+}
+
+/** Deletes an activity timed in Live, and its answer, then re-scores its day. */
+export async function deleteManualActivity(w: Workout & { day: string }) {
+  const mode = getState().mode;
+  const db = await currentDb();
+  await deleteLabels(db, (await loadLabels(db)).filter((l) => labelFor(w, [l])).map((l) => l.start));
+  // The span first, so a recompute already running can't bring the row back; the row goes at once.
+  if (mode === 'strap') await deleteManualWorkout(db, w.start);
+  await deleteWorkout(db, w.start);
+  bumpData();
+  if (mode === 'strap') recompute(w.day).catch((e) => log(`Analyse après la suppression échouée : ${(e as Error).message}`));
 }
 
 export async function ensureDemoSeeded(force = false) {
