@@ -1,8 +1,8 @@
 import { useDay } from '@/hooks/use-day';
+import { useToday } from '@/hooks/use-now';
 import { stressNow } from '@/components/stress';
 import { stressValue } from '@/lib/analytics/stress';
 import { effectiveMaxHr } from '@/lib/analytics/strain';
-import { todayKey } from '@/lib/dates';
 import { useApp } from '@/lib/store';
 
 /**
@@ -15,14 +15,15 @@ export function useLiveStress(): { value: number | null; hr: number | null; effo
   const hr = useApp((s) => s.hr);
   const liveHrv = useApp((s) => s.liveHrv);
   const profile = useApp((s) => s.profile);
-  const { data } = useDay(todayKey());
+  const today = useToday();
+  const { data } = useDay(today);
   const rhr = data?.avg30.restingHr ?? data?.metrics?.restingHr ?? null;
   // Stress 0 is the awake resting HR the engine settled on for today; sleeping RHR + 10 before.
   const ref = data?.metrics?.stressRef ?? (rhr !== null ? rhr + 10 : null);
   const hrvBase = data?.avg30.hrv ?? data?.metrics?.hrv ?? null;
 
   if (mode === 'demo') {
-    return { value: stressNow(data?.metrics?.stress, todayKey()), hr: 64, effort: false, baseline: true };
+    return { value: stressNow(data?.metrics?.stress, today), hr: 64, effort: false, baseline: true };
   }
   const maxHr = effectiveMaxHr(profile);
   const effort = hr !== null && rhr !== null && hr >= rhr + 0.5 * (maxHr - rhr);
