@@ -6,9 +6,9 @@ import { Alert, Pressable, Text, useWindowDimensions, View } from "react-native"
 
 import { ActivityHrChart } from "@/components/activity-hr-chart";
 import { ZoneTimes } from "@/components/live-hr";
-import { caps, DetailHeader, Panel, PanelTitle } from "@/components/panel";
+import { caps, DetailHeader, Panel, PanelButton, PanelTitle } from "@/components/panel";
 import { ScoreRing } from "@/components/score-ring";
-import { Button, Icon, Screen } from "@/components/ui";
+import { Icon, Screen } from "@/components/ui";
 import { CONTEXT_S, useActivity } from "@/hooks/use-activity";
 import { withAnswer } from "@/lib/analytics/activity-learn";
 import {
@@ -139,7 +139,7 @@ export default function ActivityScreen() {
         <ZoneTimes zones={w.zones} title={false} />
       </Panel>
 
-      {w.manual && <Button title="Supprimer la séance" kind="danger" icon="trash" onPress={remove} />}
+      {w.manual && <PanelButton title="Supprimer la séance" kind="danger" icon="trash" onPress={remove} />}
     </Screen>
   );
 }
@@ -194,7 +194,7 @@ function AnswerCard({ w, onAnswer }: { w: Workout; onAnswer: (a: LabelAnswer) =>
           </Pressable>
         </View>
         {(suggestion || w.labelled === "auto") && (
-          <Button title={suggestion ? "Oui, c’est ça" : "Confirmer"} onPress={() => onAnswer(shown)} />
+          <PanelButton title={suggestion ? "Oui, c’est ça" : "Confirmer"} onPress={() => onAnswer(shown)} />
         )}
       </Panel>
     );

@@ -1,8 +1,8 @@
 import { router } from 'expo-router';
-import type { SFSymbol } from 'expo-symbols';
-import { useState, type ReactNode } from 'react';
+import { useState } from 'react';
 import { Alert, Pressable, Text, View } from 'react-native';
 
+import { Group, SettingsRow as Row } from '@/components/ds-rows';
 import { caps } from '@/components/panel';
 import { Icon, Screen, Tile } from '@/components/ui';
 import { effectiveMaxHr } from '@/lib/analytics/strain';
@@ -12,62 +12,6 @@ import { ensureDemoSeeded, recompute, setMode } from '@/lib/data/repo';
 import { strap } from '@/lib/ble/client';
 import { useApp } from '@/lib/store';
 import { C, S } from '@/theme';
-
-/** One line of a settings tile: icon, title, optional value, a chevron when it opens something. */
-function Row({
-  icon,
-  title,
-  value,
-  onPress,
-  last,
-}: {
-  icon: SFSymbol;
-  title: string;
-  value?: string;
-  onPress?: () => void;
-  last?: boolean;
-}) {
-  return (
-    <Pressable
-      onPress={onPress}
-      disabled={!onPress}
-      accessibilityRole={onPress ? 'button' : undefined}
-      style={({ pressed }) => ({
-        flexDirection: 'row',
-        alignItems: 'center',
-        gap: S.md,
-        minHeight: 52,
-        paddingVertical: S.md,
-        borderBottomWidth: last ? 0 : 1,
-        borderBottomColor: C.divider,
-        opacity: pressed ? 0.6 : 1,
-      })}>
-      <Icon name={icon} color={C.text2} size={16} />
-      <Text numberOfLines={2} style={{ color: C.text, fontSize: 15, flex: 1 }}>
-        {title}
-      </Text>
-      {value && (
-        <Text numberOfLines={1} style={{ color: C.text2, fontSize: 14, fontVariant: ['tabular-nums'], maxWidth: '45%' }}>
-          {value}
-        </Text>
-      )}
-      {onPress && <Icon name="chevron.right" size={13} color={C.text2} />}
-    </Pressable>
-  );
-}
-
-/** Small capitals above a tile, with an optional action on the right. */
-function Group({ title, right, children }: { title: string; right?: ReactNode; children?: ReactNode }) {
-  return (
-    <View style={{ gap: S.sm }}>
-      <View style={{ flexDirection: 'row', alignItems: 'center', paddingHorizontal: 2 }}>
-        <Text style={[caps(12), { color: C.text2, flex: 1 }]}>{title}</Text>
-        {right}
-      </View>
-      {children}
-    </View>
-  );
-}
 
 export default function More() {
   const mode = useApp((s) => s.mode);

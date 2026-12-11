@@ -15,7 +15,7 @@ import { caps } from '@/components/panel';
 import { boot } from '@/lib/boot';
 import { setupNotifications } from '@/lib/notifications';
 import { useApp } from '@/lib/store';
-import { C, F } from '@/theme';
+import { C } from '@/theme';
 
 SplashScreen.preventAutoHideAsync();
 
@@ -80,9 +80,9 @@ export default function RootLayout() {
             options={{
               presentation: 'modal',
               headerShown: true,
-              headerTitle: 'Bracelet',
-              headerTitleStyle: { fontFamily: F.num },
-              headerStyle: { backgroundColor: C.card },
+              headerTitle: () => <Text style={[caps(13), { color: C.text, letterSpacing: 1.6 }]}>Bracelet</Text>,
+              headerStyle: { backgroundColor: C.page },
+              headerShadowVisible: false,
               headerTintColor: C.text,
             }}
           />

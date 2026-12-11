@@ -1,9 +1,11 @@
+import { Stack } from 'expo-router';
 import type { SFSymbol } from 'expo-symbols';
 import { useEffect, useState } from 'react';
-import { AppState, Linking, Pressable, Switch, View } from 'react-native';
+import { AppState, Linking, Text, View } from 'react-native';
 
-import { Body, Label } from '@/components/text';
-import { Button, Card, Icon, Screen, Section } from '@/components/ui';
+import { ChoiceChip, Group, ToggleRow } from '@/components/ds-rows';
+import { DetailHeader, PanelButton } from '@/components/panel';
+import { Screen, Tile } from '@/components/ui';
 import { saveSetting } from '@/lib/data/repo';
 import { permissionStatus, refreshScheduled, requestPermission, sendTest } from '@/lib/notifications';
 import type { NotifSettings } from '@/lib/notifications/messages';
@@ -44,24 +46,21 @@ export default function NotificationsScreen() {
   }, []);
 
   return (
-    <Screen header glow="#2A1E0E">
-      <View style={{ gap: S.xs }}>
-        <Label size={14} color={C.text2}>
-          Notifications
-        </Label>
-        <Body color={C.text2} size={14}>
-          Générées par ton téléphone, sans serveur : rien ne quitte l’iPhone.
-        </Body>
-      </View>
+    <Screen glow={C.pageTop} bg={C.page}>
+      <Stack.Screen options={{ headerShown: false }} />
+      <DetailHeader title="Notifications" />
+      <Text style={{ color: C.text2, fontSize: 14, lineHeight: 20 }}>
+        Générées par ton téléphone, sans serveur : rien ne quitte l’iPhone.
+      </Text>
 
       {status !== 'granted' && status !== null && (
-        <Card style={{ gap: S.md, borderWidth: 1, borderColor: C.yellow }}>
-          <Body size={14}>
+        <Tile style={{ gap: S.md, borderWidth: 1, borderColor: C.yellow }}>
+          <Text style={{ color: C.text, fontSize: 14, lineHeight: 20 }}>
             {status === 'denied'
               ? 'Les notifications de Bloop sont coupées dans les Réglages de l’iPhone.'
               : 'Autorise Bloop à t’envoyer des notifications.'}
-          </Body>
-          <Button
+          </Text>
+          <PanelButton
             title={status === 'denied' ? 'Ouvrir les Réglages' : 'Autoriser'}
             onPress={async () => {
               if (status === 'denied') Linking.openSettings();
@@ -69,65 +68,40 @@ export default function NotificationsScreen() {
               refreshScheduled();
             }}
           />
-        </Card>
+        </Tile>
       )}
 
       {mode === 'demo' && (
-        <Card>
-          <Body size={14} color={C.text2}>
-            Mode démo : aucune notification n’est envoyée.
-          </Body>
-        </Card>
+        <Tile>
+          <Text style={{ color: C.text2, fontSize: 14, lineHeight: 20 }}>Mode démo : aucune notification n’est envoyée.</Text>
+        </Tile>
       )}
 
-      <Card style={{ paddingVertical: 0 }}>
+      <Tile style={{ paddingVertical: 0 }}>
         {TOGGLES.map((t, i) => (
-          <View
+          <ToggleRow
             key={t.key}
-            style={{
-              flexDirection: 'row',
-              alignItems: 'center',
-              gap: S.md,
-              paddingVertical: 12,
-              borderBottomWidth: i === TOGGLES.length - 1 ? 0 : 1,
-              borderBottomColor: C.line,
-            }}>
-            <Icon name={t.icon} color={C.text2} size={17} />
-            <View style={{ flex: 1 }}>
-              <Body>{t.title}</Body>
-              <Body size={12} color={C.text3}>
-                {t.key === 'bedtime' && !alarmOn ? 'Nécessite le réveil intelligent' : t.sub}
-              </Body>
-            </View>
-            <Switch value={notif[t.key]} onValueChange={(v) => update({ [t.key]: v })} trackColor={{ true: C.green }} />
-          </View>
+            icon={t.icon}
+            title={t.title}
+            sub={t.key === 'bedtime' && !alarmOn ? 'Nécessite le réveil intelligent' : t.sub}
+            value={notif[t.key]}
+            onChange={(v) => update({ [t.key]: v })}
+            last={i === TOGGLES.length - 1}
+          />
         ))}
-      </Card>
+      </Tile>
 
       {notif.journal && (
-        <Section title="Heure du rappel du journal">
+        <Group title="Heure du rappel du journal">
           <View style={{ flexDirection: 'row', gap: S.sm }}>
             {HOURS.map((h) => (
-              <Pressable
-                key={h}
-                onPress={() => update({ journalHour: h })}
-                style={{
-                  flex: 1,
-                  alignItems: 'center',
-                  paddingVertical: 10,
-                  borderRadius: 10,
-                  backgroundColor: notif.journalHour === h ? C.text : C.cardHigh,
-                }}>
-                <Label size={14} color={notif.journalHour === h ? C.bg : C.text2}>
-                  {h} h
-                </Label>
-              </Pressable>
+              <ChoiceChip key={h} label={`${h} h`} on={notif.journalHour === h} onPress={() => update({ journalHour: h })} />
             ))}
           </View>
-        </Section>
+        </Group>
       )}
 
-      <Button title="Envoyer une notification de test" kind="secondary" icon="bell.fill" disabled={status !== 'granted'} onPress={sendTest} />
+      <PanelButton title="Envoyer une notification de test" kind="secondary" icon="bell.fill" disabled={status !== 'granted'} onPress={sendTest} />
     </Screen>
   );
 }

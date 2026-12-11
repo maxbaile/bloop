@@ -7,7 +7,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { C, R, S } from '@/theme';
 
-import { Body, Label, Num } from './text';
+import { Label } from './text';
 
 /** Full-screen scroll container with the signature top glow. */
 export function Screen({
@@ -62,8 +62,19 @@ export function Card({ children, style, onPress }: { children: ReactNode; style?
 }
 
 /** A flat WHOOP tile on the page colour (home, live, more); pressable when given `onPress`. */
-export function Tile({ children, onPress, style }: { children: ReactNode; onPress?: () => void; style?: ViewStyle }) {
-  const base = { backgroundColor: C.tile, borderRadius: 12, padding: S.lg };
+export function Tile({
+  children,
+  onPress,
+  style,
+  compact,
+}: {
+  children: ReactNode;
+  onPress?: () => void;
+  style?: ViewStyle;
+  /** Tighter padding and a small gap between children (the grids of live and home). */
+  compact?: boolean;
+}) {
+  const base = { backgroundColor: C.tile, borderRadius: 12, padding: compact ? S.md : S.lg, gap: compact ? 6 : undefined };
   return onPress ? (
     <Pressable onPress={onPress} style={({ pressed }) => [base, style, { opacity: pressed ? 0.75 : 1 }]}>
       {children}
@@ -89,131 +100,4 @@ export function Section({ title, right, children }: { title: string; right?: Rea
 
 export function Icon({ name, color = C.text, size = 18 }: { name: SFSymbol; color?: string; size?: number }) {
   return <SymbolView name={name} tintColor={color} size={size} style={{ width: size, height: size }} />;
-}
-
-/** "Key statistic" row: icon, label, value, and the 30-day comparison. */
-export function StatRow({
-  icon,
-  label,
-  value,
-  unit,
-  usual,
-  higherIsBetter = true,
-  last,
-}: {
-  icon: SFSymbol;
-  label: string;
-  value: string | null;
-  unit?: string;
-  usual?: { value: string; delta: number } | null;
-  higherIsBetter?: boolean;
-  last?: boolean;
-}) {
-  const good = usual ? (usual.delta >= 0) === higherIsBetter : true;
-  const trendColor = !usual || Math.abs(usual.delta) < 0.03 ? C.text3 : good ? C.green : C.red;
-  return (
-    <View
-      style={{
-        flexDirection: 'row',
-        alignItems: 'center',
-        paddingVertical: S.md,
-        borderBottomWidth: last ? 0 : 1,
-        borderBottomColor: C.line,
-        gap: S.md,
-      }}>
-      <View style={{ width: 34, height: 34, borderRadius: 17, backgroundColor: C.cardHigh, alignItems: 'center', justifyContent: 'center' }}>
-        <Icon name={icon} color={C.text2} size={16} />
-      </View>
-      <Label color={C.text2} style={{ flex: 1 }}>
-        {label}
-      </Label>
-      <View style={{ alignItems: 'flex-end' }}>
-        <View style={{ flexDirection: 'row', alignItems: 'baseline', gap: 3 }}>
-          {usual && Math.abs(usual.delta) >= 0.03 && (
-            <Icon name={usual.delta > 0 ? 'arrowtriangle.up.fill' : 'arrowtriangle.down.fill'} color={trendColor} size={9} />
-          )}
-          <Num size={22}>{value ?? '—'}</Num>
-          {unit && value && (
-            <Label size={12} color={C.text2}>
-              {unit}
-            </Label>
-          )}
-        </View>
-        {usual && (
-          <Label size={11} color={C.text3}>
-            moy. 30 j : {usual.value}
-          </Label>
-        )}
-      </View>
-    </View>
-  );
-}
-
-export function Pill({ children, color = C.cardHigh }: { children: ReactNode; color?: string }) {
-  return (
-    <View
-      style={{
-        flexDirection: 'row',
-        alignItems: 'center',
-        gap: 5,
-        backgroundColor: color,
-        borderRadius: R.pill,
-        paddingHorizontal: 10,
-        paddingVertical: 5,
-      }}>
-      {children}
-    </View>
-  );
-}
-
-export function Button({
-  title,
-  onPress,
-  kind = 'primary',
-  icon,
-  disabled,
-}: {
-  title: string;
-  onPress: () => void;
-  kind?: 'primary' | 'secondary' | 'danger';
-  icon?: SFSymbol;
-  disabled?: boolean;
-}) {
-  const bg = kind === 'primary' ? C.text : kind === 'danger' ? 'rgba(255,59,78,0.12)' : C.cardHigh;
-  const fg = kind === 'primary' ? C.bg : kind === 'danger' ? C.red : C.text;
-  return (
-    <Pressable
-      disabled={disabled}
-      onPress={() => {
-        Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-        onPress();
-      }}
-      style={({ pressed }) => ({
-        backgroundColor: bg,
-        opacity: disabled ? 0.4 : pressed ? 0.8 : 1,
-        borderRadius: R.pill,
-        paddingVertical: 15,
-        paddingHorizontal: S.xl,
-        flexDirection: 'row',
-        alignItems: 'center',
-        justifyContent: 'center',
-        gap: S.sm,
-      })}>
-      {icon && <Icon name={icon} color={fg} size={16} />}
-      <Label size={15} color={fg}>
-        {title}
-      </Label>
-    </Pressable>
-  );
-}
-
-export function Empty({ title, body }: { title: string; body: string }) {
-  return (
-    <Card style={{ alignItems: 'center', paddingVertical: S.xl, gap: S.sm }}>
-      <Label color={C.text}>{title}</Label>
-      <Body color={C.text2} size={14} style={{ textAlign: 'center' }}>
-        {body}
-      </Body>
-    </Card>
-  );
 }

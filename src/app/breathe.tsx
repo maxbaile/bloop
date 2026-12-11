@@ -1,12 +1,12 @@
 import * as Haptics from 'expo-haptics';
-import { router } from 'expo-router';
+import { router, Stack } from 'expo-router';
 import { useEffect, useRef, useState } from 'react';
-import { View } from 'react-native';
+import { Text, View } from 'react-native';
 import Animated, { Easing, useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
 
+import { caps, DetailHeader, PanelButton } from '@/components/panel';
 import { STRESS_COLOR } from '@/components/stress';
-import { Body, Label, Num } from '@/components/text';
-import { Button, Card, Screen } from '@/components/ui';
+import { Screen, Tile } from '@/components/ui';
 import { useLiveStress } from '@/hooks/use-live-stress';
 import { stressLevel } from '@/lib/analytics/stress';
 import { C, S } from '@/theme';
@@ -73,16 +73,15 @@ export default function Breathe() {
 
   const color = live.value === null ? C.sleep : STRESS_COLOR[stressLevel(live.value)];
 
+  const bigNum = { fontSize: 30, fontWeight: '700' as const, fontVariant: ['tabular-nums' as const] };
+
   return (
-    <Screen header glow="#0E2230">
-      <View style={{ alignItems: 'center', gap: S.xs }}>
-        <Label size={14} color={C.text2}>
-          Respiration guidée
-        </Label>
-        <Body size={14} color={C.text2} style={{ textAlign: 'center' }}>
-          Inspire quand le cercle grandit, expire lentement quand il se resserre. Le téléphone vibre à chaque changement.
-        </Body>
-      </View>
+    <Screen glow={C.pageTop} bg={C.page}>
+      <Stack.Screen options={{ headerShown: false }} />
+      <DetailHeader title="Respiration guidée" />
+      <Text style={{ color: C.text2, fontSize: 14, lineHeight: 20, textAlign: 'center' }}>
+        Inspire quand le cercle grandit, expire lentement quand il se resserre. Le téléphone vibre à chaque changement.
+      </Text>
 
       <View style={{ height: 300, alignItems: 'center', justifyContent: 'center' }}>
         <Animated.View
@@ -91,44 +90,42 @@ export default function Breathe() {
             circle,
           ]}
         />
-        <View style={{ position: 'absolute', alignItems: 'center' }}>
-          <Num size={34}>
+        <View style={{ position: 'absolute', alignItems: 'center', gap: S.xs }}>
+          <Text style={[caps(18), { color: C.text, letterSpacing: 2 }]}>
             {phase === 'in' ? 'Inspire' : phase === 'out' ? 'Expire' : phase === 'done' ? 'Terminé' : 'Prêt ?'}
-          </Num>
+          </Text>
           {(phase === 'in' || phase === 'out') && (
-            <Label size={14} color={C.text2}>
+            <Text style={{ color: C.text2, fontSize: 14, fontWeight: '600', fontVariant: ['tabular-nums'] }}>
               {Math.floor(left / 60)}:{String(left % 60).padStart(2, '0')}
-            </Label>
+            </Text>
           )}
         </View>
       </View>
 
       <View style={{ flexDirection: 'row', gap: S.md }}>
-        <Card style={{ flex: 1, gap: 2 }}>
-          <Label size={12}>Stress</Label>
-          <Num size={30} color={color}>
-            {live.value === null ? '—' : live.value.toFixed(1)}
-          </Num>
-        </Card>
-        <Card style={{ flex: 1, gap: 2 }}>
-          <Label size={12}>FC</Label>
-          <Num size={30}>{live.hr ?? '—'}</Num>
-        </Card>
+        <Tile style={{ flex: 1, gap: 2 }}>
+          <Text style={[caps(11), { color: C.text2 }]}>Stress</Text>
+          <Text style={[bigNum, { color }]}>{live.value === null ? '—' : live.value.toFixed(1)}</Text>
+        </Tile>
+        <Tile style={{ flex: 1, gap: 2 }}>
+          <Text style={[caps(11), { color: C.text2 }]}>FC</Text>
+          <Text style={[bigNum, { color: C.text }]}>{live.hr ?? '—'}</Text>
+        </Tile>
       </View>
 
       {phase === 'done' && start && end && (
-        <Card style={{ gap: S.sm }}>
-          <Label color={C.text}>Résultat</Label>
-          <Body color={C.text2}>
+        <Tile style={{ gap: S.sm }}>
+          <Text style={[caps(12), { color: C.text }]}>Résultat</Text>
+          <Text style={{ color: C.text2, fontSize: 15, lineHeight: 21 }}>
             Stress {start.stress?.toFixed(1) ?? '—'} → {end.stress?.toFixed(1) ?? '—'} · FC {start.hr ?? '—'} → {end.hr ?? '—'} bpm
-          </Body>
-        </Card>
+          </Text>
+        </Tile>
       )}
 
       {phase === 'idle' || phase === 'done' ? (
-        <Button title={phase === 'done' ? 'Recommencer' : 'Commencer · 3 min'} icon="wind" onPress={begin} />
+        <PanelButton title={phase === 'done' ? 'Recommencer' : 'Commencer · 3 min'} icon="wind" onPress={begin} />
       ) : (
-        <Button
+        <PanelButton
           title="Arrêter"
           kind="secondary"
           onPress={() => {
@@ -137,7 +134,7 @@ export default function Breathe() {
           }}
         />
       )}
-      {phase === 'done' && <Button title="Fermer" kind="secondary" onPress={() => router.back()} />}
+      {phase === 'done' && <PanelButton title="Fermer" kind="secondary" onPress={() => router.back()} />}
     </Screen>
   );
 }

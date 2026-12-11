@@ -1,9 +1,11 @@
+import { Stack } from 'expo-router';
 import type { SFSymbol } from 'expo-symbols';
-import { useWindowDimensions, View } from 'react-native';
+import { Text, useWindowDimensions, View } from 'react-native';
 import Svg, { Path, Rect } from 'react-native-svg';
 
-import { Body, Label, Num } from '@/components/text';
-import { Card, Icon, Screen, Section } from '@/components/ui';
+import { Group } from '@/components/ds-rows';
+import { caps, DetailHeader } from '@/components/panel';
+import { Icon, Screen, Tile } from '@/components/ui';
 import { useDiagnostics } from '@/hooks/use-diagnostics';
 import type { MetricPoint } from '@/lib/db/database';
 import { hrvCaption } from '@/lib/analytics/hrv';
@@ -33,7 +35,18 @@ export default function DiagnosticScreen() {
   const lastSync = useApp((s) => s.lastSync);
   const firmware = useApp((s) => s.firmware);
 
-  if (!d) return <Screen header>{null}</Screen>;
+  const head = (
+    <>
+      <Stack.Screen options={{ headerShown: false }} />
+      <DetailHeader title="Diagnostic technique" />
+    </>
+  );
+  if (!d)
+    return (
+      <Screen glow={C.pageTop} bg={C.page}>
+        {head}
+      </Screen>
+    );
   const day = d.now - 86_400;
   const strapDrain = drainRate(d.m.strap_batt, d.m.strap_chg, d.now, 48 * 3600);
   const phoneDrain = drainRate(d.m.phone_batt, d.m.phone_chg, d.now);
@@ -45,17 +58,13 @@ export default function DiagnosticScreen() {
   const rrPerSec = d.counts24.hr ? d.counts24.rr / d.counts24.hr : 0;
 
   return (
-    <Screen header glow="#0E1A2A">
-      <View style={{ gap: S.xs }}>
-        <Label size={14} color={C.text2}>
-          Diagnostic technique
-        </Label>
-        <Body color={C.text2} size={14}>
-          Mesuré par Bloop toutes les 5 min quand il tourne, conservé 14 jours sur le téléphone.
-        </Body>
-      </View>
+    <Screen glow={C.pageTop} bg={C.page}>
+      {head}
+      <Text style={{ color: C.text2, fontSize: 14, lineHeight: 20 }}>
+        Mesuré par Bloop toutes les 5 min quand il tourne, conservé 14 jours sur le téléphone.
+      </Text>
 
-      <Section title="Bracelet">
+      <Group title="Bracelet">
         <BatteryCard
           icon="applewatch"
           level={strapBattery}
@@ -66,9 +75,9 @@ export default function DiagnosticScreen() {
           width={chartW}
           note={firmware ? `Firmware ${firmware}` : undefined}
         />
-      </Section>
+      </Group>
 
-      <Section title="iPhone">
+      <Group title="iPhone">
         <BatteryCard
           icon="iphone"
           level={phoneLevel}
@@ -82,10 +91,10 @@ export default function DiagnosticScreen() {
             'Conso de tout le téléphone pendant que Bloop tourne. La part de Bloop seule : Réglages → Batterie.'
           }
         />
-      </Section>
+      </Group>
 
-      <Section title="Liaison Bluetooth">
-        <Card style={{ gap: S.sm }}>
+      <Group title="Liaison Bluetooth">
+        <Tile style={{ gap: S.sm }}>
           <Row label="État" value={conn === 'connected' ? 'Connecté' : conn === 'connecting' ? 'Recherche…' : 'Hors ligne'} />
           <Row label="Lien actif (24 h)" value={link24.length ? `${pct(link24)} % des relevés` : '—'} />
           <Row label="Connexions (24 h)" value={String(since(d.m.connect, day).length)} />
@@ -94,34 +103,32 @@ export default function DiagnosticScreen() {
             label="Notifications BLE"
             value={notif24.length ? `${num(avg(notif24))}/min en moyenne` : '—'}
           />
-        </Card>
-      </Section>
+        </Tile>
+      </Group>
 
-      <Section title="Synchronisation">
-        <Card style={{ gap: S.sm }}>
+      <Group title="Synchronisation">
+        <Tile style={{ gap: S.sm }}>
           <Row label="Dernière synchro" value={lastSync ? ago(lastSync) : '—'} />
           <Row label="Synchros (24 h)" value={`${syncs24.length} · ${sum(syncs24)} enregistrements`} />
           {syncs24.length > 0 && (
             <View style={{ gap: 4, marginTop: S.xs }}>
-              <Label size={11} color={C.text3}>
-                Heure · enregistrements · FC · R-R/s · durée
-              </Label>
+              <Text style={[caps(10), { color: C.text3 }]}>Heure · enregistrements · FC · R-R/s · durée</Text>
               {[...syncs24]
                 .reverse()
                 .slice(0, 8)
                 .map((s) => (
-                  <Body key={s.ts} size={13} color={C.text2}>
+                  <Text key={s.ts} style={{ color: C.text2, fontSize: 13, lineHeight: 18, fontVariant: ['tabular-nums'] }}>
                     {clock(s.ts)} · {s.value} · {at(d.m.sync_hr, s.ts) ?? '—'} % · {num(at(d.m.sync_rr, s.ts) ?? 0, 2)} ·{' '}
                     {at(d.m.sync_s, s.ts) ?? '—'} s
-                  </Body>
+                  </Text>
                 ))}
             </View>
           )}
-        </Card>
-      </Section>
+        </Tile>
+      </Group>
 
-      <Section title="Intervalles R-R (VFC)">
-        <Card style={{ gap: S.sm }}>
+      <Group title="Intervalles R-R (VFC)">
+        <Tile style={{ gap: S.sm }}>
           <Row label="Secondes avec FC (24 h)" value={d.counts24.hr.toLocaleString('fr-FR')} />
           <Row label="R-R enregistrés (24 h)" value={d.counts24.rr.toLocaleString('fr-FR')} />
           <Row
@@ -138,13 +145,13 @@ export default function DiagnosticScreen() {
             }
           />
           <Row label="VFC en direct" value={liveHrv ? `${liveHrv} ms${liveHrvAt ? ` · ${hrvCaption(liveHrvAt, d.now).slice(8)}` : ''}` : 'pas assez de R-R propres'} />
-          <Body size={12} color={C.text3}>
+          <Text style={{ color: C.text3, fontSize: 12, lineHeight: 17 }}>
             Au repos, on attend environ 1 R-R par seconde. Le bracelet mesure les battements optiquement : en journée,
             le mouvement en fait rater ou en invente, donc Bloop ne garde que ceux qui collent à la FC du bracelet
             (±25 %). La nuit, immobile, doit être bien mieux couverte : c’est elle qui donne la VFC du matin.
-          </Body>
-        </Card>
-      </Section>
+          </Text>
+        </Tile>
+      </Group>
     </Screen>
   );
 }
@@ -170,29 +177,25 @@ function BatteryCard({
 }) {
   const color = level === null ? C.text3 : level <= 20 ? C.red : level <= 40 ? C.yellow : C.green;
   return (
-    <Card style={{ gap: S.sm }}>
+    <Tile style={{ gap: S.sm }}>
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: S.md }}>
         <Icon name={icon} color={C.text2} />
-        <Num size={34} color={color}>
+        <Text style={{ color, fontSize: 34, fontWeight: '700', fontVariant: ['tabular-nums'] }}>
           {level === null ? '—' : `${level} %`}
-        </Num>
+        </Text>
         <View style={{ flex: 1 }} />
         <View style={{ alignItems: 'flex-end' }}>
-          <Label size={12} color={C.text2}>
+          <Text style={[caps(11), { color: C.text2 }]}>
             {charging ? 'En charge' : drain ? `${num(drain.perHour)} %/h` : 'Conso : mesure en cours'}
-          </Label>
-          <Label size={12} color={C.text3}>
+          </Text>
+          <Text style={{ color: C.text3, fontSize: 12 }}>
             {charging ? '' : drain ? `sur ${num(drain.spanH)} h · reste ~${autonomy(hoursLeft(level, drain))}` : 'il faut ~1 h de relevés'}
-          </Label>
+          </Text>
         </View>
       </View>
       <BatteryChart series={series} now={now} width={width} />
-      {note && (
-        <Body size={12} color={C.text3}>
-          {note}
-        </Body>
-      )}
-    </Card>
+      {note && <Text style={{ color: C.text3, fontSize: 12, lineHeight: 17 }}>{note}</Text>}
+    </Tile>
   );
 }
 
@@ -211,8 +214,8 @@ function BatteryChart({ series, now, width, height = 54 }: { series: MetricPoint
   }
   return (
     <Svg width={width} height={height}>
-      <Rect x={0} y={0} width={width} height={height} rx={6} fill={C.cardHigh} />
-      <Rect x={x(now - 86_400)} y={0} width={1} height={height} fill={C.line} />
+      <Rect x={0} y={0} width={width} height={height} rx={6} fill={C.tileFill} />
+      <Rect x={x(now - 86_400)} y={0} width={1} height={height} fill={C.divider} />
       <Path d={d} stroke={C.text} strokeWidth={1.8} fill="none" strokeLinejoin="round" />
     </Svg>
   );
@@ -221,12 +224,8 @@ function BatteryChart({ series, now, width, height = 54 }: { series: MetricPoint
 function Row({ label, value, color }: { label: string; value: string; color?: string }) {
   return (
     <View style={{ flexDirection: 'row', alignItems: 'baseline', gap: S.sm }}>
-      <Body size={14} color={C.text2} style={{ flex: 1 }}>
-        {label}
-      </Body>
-      <Body size={14} color={color ?? C.text}>
-        {value}
-      </Body>
+      <Text style={{ color: C.text2, fontSize: 14, flex: 1 }}>{label}</Text>
+      <Text style={{ color: color ?? C.text, fontSize: 14, fontVariant: ['tabular-nums'] }}>{value}</Text>
     </View>
   );
 }

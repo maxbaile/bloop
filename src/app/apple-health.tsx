@@ -1,14 +1,16 @@
 import type { SFSymbol } from 'expo-symbols';
 import { useEffect, useState } from 'react';
-import { AppState, Linking, Switch, View } from 'react-native';
+import { Stack } from 'expo-router';
+import { AppState, Linking, Text } from 'react-native';
 
-import { Body, Label } from '@/components/text';
-import { Button, Card, Icon, Screen, Section } from '@/components/ui';
+import { Group, SettingsRow, ToggleRow } from '@/components/ds-rows';
+import { DetailHeader, PanelButton } from '@/components/panel';
+import { Icon, Screen, Tile } from '@/components/ui';
 import { saveSetting } from '@/lib/data/repo';
 import { ago } from '@/lib/dates';
 import { authorizedHealthTypes, connectHealth, exportToHealth, healthAvailable } from '@/lib/health';
 import { setState, useApp } from '@/lib/store';
-import { C, S } from '@/theme';
+import { C } from '@/theme';
 
 const TYPES: { key: string; icon: SFSymbol; title: string; sub: string }[] = [
   { key: 'heartRate', icon: 'heart.fill', title: 'Fréquence cardiaque', sub: 'Une valeur par minute' },
@@ -54,92 +56,81 @@ export default function AppleHealthScreen() {
 
   if (!healthAvailable) {
     return (
-      <Screen header>
-        <Card>
-          <Body color={C.text2}>Apple Santé n’est pas disponible sur cet appareil ou dans cette version de l’app.</Body>
-        </Card>
+      <Screen glow={C.pageTop} bg={C.page}>
+        <Stack.Screen options={{ headerShown: false }} />
+        <DetailHeader title="Apple Santé" />
+        <Tile>
+          <Text style={{ color: C.text2, fontSize: 15, lineHeight: 21 }}>
+            Apple Santé n’est pas disponible sur cet appareil ou dans cette version de l’app.
+          </Text>
+        </Tile>
       </Screen>
     );
   }
 
   return (
-    <Screen header glow="#2A0E16">
-      <View style={{ gap: S.xs }}>
-        <Label size={14} color={C.text2}>
-          Apple Santé
-        </Label>
-        <Body color={C.text2} size={14}>
-          Bloop écrit les mesures de ton bracelet dans Santé, directement sur l’iPhone. Il ne lit rien de Santé.
-        </Body>
-      </View>
+    <Screen glow={C.pageTop} bg={C.page}>
+      <Stack.Screen options={{ headerShown: false }} />
+      <DetailHeader title="Apple Santé" />
+      <Text style={{ color: C.text2, fontSize: 14, lineHeight: 20 }}>
+        Bloop écrit les mesures de ton bracelet dans Santé, directement sur l’iPhone. Il ne lit rien de Santé.
+      </Text>
 
-      <Card style={{ flexDirection: 'row', alignItems: 'center', gap: S.md }}>
-        <Icon name="heart.text.square.fill" color={C.red} />
-        <View style={{ flex: 1 }}>
-          <Body>Envoyer vers Santé</Body>
-          <Body size={12} color={C.text3}>
-            {mode === 'demo'
+      <Tile style={{ paddingVertical: 0 }}>
+        <ToggleRow
+          icon="heart.text.square.fill"
+          title="Envoyer vers Santé"
+          sub={
+            mode === 'demo'
               ? 'Désactivé en mode démo'
               : enabled && last
                 ? `Dernier envoi ${ago(last)}`
-                : 'Après chaque synchro du bracelet'}
-          </Body>
-        </View>
-        <Switch value={enabled} onValueChange={toggle} disabled={busy} trackColor={{ true: C.green }} />
-      </Card>
+                : 'Après chaque synchro du bracelet'
+          }
+          value={enabled}
+          onChange={toggle}
+          disabled={busy}
+          last
+        />
+      </Tile>
 
       {enabled && (
-        <Section title="Données envoyées">
-          <Card style={{ paddingVertical: 0 }}>
+        <Group title="Données envoyées">
+          <Tile style={{ paddingVertical: 0 }}>
             {TYPES.map((t, i) => {
               const ok = allowed.includes(t.key);
               return (
-                <View
+                <SettingsRow
                   key={t.key}
-                  style={{
-                    flexDirection: 'row',
-                    alignItems: 'center',
-                    gap: S.md,
-                    paddingVertical: 12,
-                    borderBottomWidth: i === TYPES.length - 1 ? 0 : 1,
-                    borderBottomColor: C.line,
-                  }}>
-                  <Icon name={t.icon} color={C.text2} size={16} />
-                  <View style={{ flex: 1 }}>
-                    <Body>{t.title}</Body>
-                    <Body size={12} color={C.text3}>
-                      {t.sub}
-                    </Body>
-                  </View>
-                  <Icon
-                    name={ok ? 'checkmark.circle.fill' : 'xmark.circle'}
-                    color={ok ? C.green : C.text3}
-                    size={16}
-                  />
-                </View>
+                  icon={t.icon}
+                  title={t.title}
+                  sub={t.sub}
+                  last={i === TYPES.length - 1}
+                  right={<Icon name={ok ? 'checkmark.circle.fill' : 'xmark.circle'} color={ok ? C.green : C.text3} size={16} />}
+                />
               );
             })}
-          </Card>
+          </Tile>
           {allowed.length < TYPES.length && (
-            <Body size={12} color={C.text3}>
+            <Text style={{ color: C.text3, fontSize: 12, lineHeight: 17 }}>
               Les types non cochés sont refusés. Pour les autoriser : app Santé → ton profil → Apps → Bloop.
-            </Body>
+            </Text>
           )}
-        </Section>
+        </Group>
       )}
 
       {enabled && (
-        <Button title={busy ? 'Envoi…' : 'Envoyer maintenant'} kind="secondary" icon="arrow.up.heart.fill" disabled={busy} onPress={syncNow} />
+        <PanelButton title={busy ? 'Envoi…' : 'Envoyer maintenant'} kind="secondary" icon="arrow.up.heart.fill" disabled={busy} onPress={syncNow} />
       )}
       {enabled && allowed.length < TYPES.length && (
-        <Button title="Ouvrir Santé" kind="secondary" onPress={() => Linking.openURL('x-apple-health://')} />
+        <PanelButton title="Ouvrir Santé" kind="secondary" onPress={() => Linking.openURL('x-apple-health://')} />
       )}
 
-      <Body size={12} color={C.text3}>
+      <Text style={{ color: C.text3, fontSize: 12, lineHeight: 17 }}>
         Le premier envoi reprend tes 30 derniers jours. Ensuite Bloop renvoie les 2 derniers jours après chaque analyse,
         en remplaçant ses propres valeurs : pas de doublons, et rien d’autre n’est modifié. iPhone verrouillé, Santé refuse
         l’écriture : l’envoi reprend au prochain déverrouillage.
-      </Body>
+      </Text>
     </Screen>
   );
 }
