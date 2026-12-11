@@ -16,7 +16,7 @@ import { Icon, Pill, Screen, Tile } from '@/components/ui';
 import { useDay } from '@/hooks/use-day';
 import { useHealth } from '@/hooks/use-health';
 import { useLiveStress } from '@/hooks/use-live-stress';
-import { useNow } from '@/hooks/use-now';
+import { useNow, useToday } from '@/hooks/use-now';
 import { useSleepHabits } from '@/hooks/use-tonight';
 import { useUsual } from '@/hooks/use-usual';
 import { clockMinutes, clockOf, lastStress, outlook, tonight, type Tonight } from '@/lib/analytics/home-view';
@@ -32,7 +32,10 @@ import { C, recoveryColor, S } from '@/theme';
 const TRACK = '#30373C';
 
 export default function Home() {
-  const [day, setDay] = useState(todayKey());
+  const today = useToday();
+  // The day picked with the arrows; null follows today, including across midnight.
+  const [picked, setPicked] = useState<{ day: string; on: string } | null>(null);
+  const day = picked && picked.on === today ? picked.day : today;
   const { data } = useDay(day);
   const usual = useUsual(day);
   const habits = useSleepHabits(day);
@@ -41,14 +44,14 @@ export default function Home() {
   const now = useNow();
   const { width } = useWindowDimensions();
   const m = data?.metrics ?? null;
-  const isToday = day === todayKey();
+  const isToday = day === today;
   const contentW = width - S.lg * 2;
 
   const go = (delta: number) => {
     const next = addDays(day, delta);
-    if (next > todayKey()) return;
+    if (next > today) return;
     Haptics.selectionAsync();
-    setDay(next);
+    setPicked(next === today ? null : { day: next, on: today });
   };
   const swipe = usePanGesture({
     activeOffsetX: [-30, 30],

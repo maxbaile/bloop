@@ -16,12 +16,13 @@ import { STRESS_COLOR, STRESS_LABEL } from "@/components/stress";
 import { Button, Icon, Screen } from "@/components/ui";
 import { useDay } from "@/hooks/use-day";
 import { useLiveStress } from "@/hooks/use-live-stress";
+import { useToday } from "@/hooks/use-now";
 import { strainTarget } from "@/lib/analytics/recovery";
 import { effectiveMaxHr, zoneSeconds } from "@/lib/analytics/strain";
 import { stressLevel } from "@/lib/analytics/stress";
 import { hrvCaption } from "@/lib/analytics/hrv";
 import { strap } from "@/lib/ble/client";
-import { ago, todayKey } from "@/lib/dates";
+import { ago } from "@/lib/dates";
 import {
   activityStats,
   closeActivity,
@@ -47,7 +48,8 @@ const num = (v: number, d = 1) => v.toFixed(d).replace(".", ",");
 export default function LiveScreen() {
   const live = useLive();
   const profile = useApp((s) => s.profile);
-  const { data } = useDay(todayKey());
+  const today = useToday();
+  const { data } = useDay(today);
   const maxHr = effectiveMaxHr(profile);
   const restingHr = data?.metrics?.restingHr ?? data?.avg30.restingHr ?? 60;
   const target = strainTarget(data?.metrics?.recovery ?? null);
