@@ -123,7 +123,8 @@ export async function afterRecompute() {
   // Activities that finished in the last 2 h and were not announced yet.
   if (settings().activity) {
     const announced = new Set(done.activities ?? []);
-    const fresh = workouts.filter((w) => !announced.has(w.start) && w.end < now - 300 && w.end > now - 7200);
+    // A session timed by hand was just seen ending in Live: no need to announce it.
+    const fresh = workouts.filter((w) => !w.manual && !announced.has(w.start) && w.end < now - 300 && w.end > now - 7200);
     for (const w of fresh) await post(activityMessage(w));
     if (fresh.length) {
       await markSent({ activities: [...announced, ...fresh.map((w) => w.start)].slice(-50) });

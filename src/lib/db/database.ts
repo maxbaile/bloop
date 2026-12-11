@@ -5,7 +5,16 @@
 import * as SQLite from 'expo-sqlite';
 
 import { withSeq } from './seq';
-import type { DayMetrics, GravitySample, HRSample, RRSample, SkinSample, SleepSession, Workout } from '@/lib/analytics/types';
+import type {
+  DayMetrics,
+  GravitySample,
+  HRSample,
+  ManualSpan,
+  RRSample,
+  SkinSample,
+  SleepSession,
+  Workout,
+} from '@/lib/analytics/types';
 
 export type DB = SQLite.SQLiteDatabase;
 
@@ -64,7 +73,22 @@ const MIGRATION_8 = `
 DROP TABLE IF EXISTS gravity2;
 `;
 
-const MIGRATIONS = [MIGRATION_1, MIGRATION_2, MIGRATION_3, MIGRATION_4, MIGRATION_5, MIGRATION_6, MIGRATION_7, MIGRATION_8];
+/** Activities timed by hand in Live (unix s): input to the analysis, unlike `workout` (its output). */
+const MIGRATION_9 = `
+CREATE TABLE IF NOT EXISTS manual_workout (start INTEGER PRIMARY KEY NOT NULL, end INTEGER NOT NULL, paused INTEGER NOT NULL) WITHOUT ROWID;
+`;
+
+const MIGRATIONS = [
+  MIGRATION_1,
+  MIGRATION_2,
+  MIGRATION_3,
+  MIGRATION_4,
+  MIGRATION_5,
+  MIGRATION_6,
+  MIGRATION_7,
+  MIGRATION_8,
+  MIGRATION_9,
+];
 
 const cache = new Map<string, Promise<DB>>();
 
@@ -237,6 +261,30 @@ export async function loadWorkouts(db: DB, fromDay: string, toDay: string): Prom
   return rows.map((r) => ({ ...JSON.parse(r.json), day: r.day }));
 }
 
+// ── Activities timed by hand ─────────────────────────────────────────────────
+
+export async function addManualWorkout(db: DB, w: ManualSpan) {
+  await serialWrite(() =>
+    db.runAsync('INSERT OR REPLACE INTO manual_workout (start, end, paused) VALUES (?, ?, ?)', w.start, w.end, w.paused),
+  );
+}
+
+/** Timed activities overlapping [from, to). */
+export async function loadManualWorkouts(db: DB, from: number, to: number): Promise<ManualSpan[]> {
+  return db.getAllAsync<ManualSpan>(
+    'SELECT start, end, paused FROM manual_workout WHERE start < ? AND end > ? ORDER BY start',
+    to,
+    from,
+  );
+}
+
+/** Stores one workout row as is (demo: a timed activity scored from the live samples). */
+export async function addWorkout(db: DB, day: string, w: Workout) {
+  await serialWrite(() =>
+    db.runAsync('INSERT OR REPLACE INTO workout (start, day, json) VALUES (?, ?, ?)', w.start, day, JSON.stringify(w)),
+  );
+}
+
 // ── Key/value ────────────────────────────────────────────────────────────────
 
 export async function kvGet<T>(db: DB, key: string): Promise<T | null> {
@@ -250,7 +298,7 @@ export async function kvSet(db: DB, key: string, value: unknown) {
 
 export async function wipe(db: DB) {
   await db.execAsync(
-    'DELETE FROM hr; DELETE FROM rr; DELETE FROM gravity; DELETE FROM battery; DELETE FROM event; DELETE FROM day_metric; DELETE FROM sleep_session; DELETE FROM workout; DELETE FROM journal; DELETE FROM skin; DELETE FROM metric; DELETE FROM raw_frame; DELETE FROM kv WHERE key LIKE \'diag%\';',
+    'DELETE FROM hr; DELETE FROM rr; DELETE FROM gravity; DELETE FROM battery; DELETE FROM event; DELETE FROM day_metric; DELETE FROM sleep_session; DELETE FROM workout; DELETE FROM manual_workout; DELETE FROM journal; DELETE FROM skin; DELETE FROM metric; DELETE FROM raw_frame; DELETE FROM kv WHERE key LIKE \'diag%\';',
   );
 }
 

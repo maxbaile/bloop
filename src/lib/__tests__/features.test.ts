@@ -4,7 +4,7 @@ import { describe, expect, test } from 'bun:test';
 import { DEFAULT_ALARM, goodMomentToWake, nextWake, wakeToArm } from '@/lib/alarm';
 import { journalImpacts, type JournalAnswer } from '@/lib/analytics/journal';
 import { ACTIVITY, awakeRestingHr, NO_DATA, stressDay, stressLevel, stressValue } from '@/lib/analytics/stress';
-import { DEFAULT_PROFILE, type HRSample, type SleepSession } from '@/lib/analytics/types';
+import { DEFAULT_PROFILE, type GravitySample, type HRSample, type SleepSession } from '@/lib/analytics/types';
 import { activityMessage, bedtimeFor, bedtimeMessage, morningMessage } from '@/lib/notifications/messages';
 import { setAlarmPayload } from '@/lib/protocol/commands';
 import { anchorLive, anchorRR } from '@/lib/analytics/hrv';
@@ -13,7 +13,7 @@ import { breakdown, change, curve, curveRuns, summary } from '@/lib/analytics/st
 import { strainBand, strainInsight } from '@/lib/analytics/strain-view';
 import { consistency, eveningMinutes, highStressShare, levelOf, sleepInsight, THRESHOLDS, typicalRange, wakeSpans } from '@/lib/analytics/sleep-view';
 import { plausibleSleeps, sleepNeedParts } from '@/lib/analytics/engine';
-import { detectWorkouts, walkingByMinute } from '@/lib/analytics/workouts';
+import { detectWorkouts, MIN_BOUT_STRAIN, walkingByMinute } from '@/lib/analytics/workouts';
 import { clockOf, lastStress, outlook, tonight, usualWake } from '@/lib/analytics/home-view';
 import { breakdownCounts, periodAverage, periodRange, rangeLabel, trendPoints } from '@/lib/analytics/trend-view';
 import { deviation, recoveryInsight } from '@/lib/analytics/recovery-view';
@@ -543,15 +543,15 @@ describe('activity and nap detection', () => {
   const still = hr.map((h) => ({ ts: h.ts, x: 0, y: 0, z: 1 }));
   const swinging = hr.map((h) => ({ ts: h.ts, x: h.ts % 2 ? 0.3 : -0.3, y: 0, z: 0.9 }));
   test('high HR with a still wrist (driving) is not an activity', () => {
-    expect(detectWorkouts(hr, 55, 187, DEFAULT_PROFILE, still)).toEqual([]);
+    expect(detectWorkouts(hr, 55, 187, DEFAULT_PROFILE, still, 0)).toEqual([]);
   });
   test('high HR with a moving wrist for 30 min is one activity', () => {
-    const w = detectWorkouts(hr, 55, 187, DEFAULT_PROFILE, swinging);
+    const w = detectWorkouts(hr, 55, 187, DEFAULT_PROFILE, swinging, 0);
     expect(w.length).toBe(1);
     expect(w[0].end - w[0].start).toBe(30 * 60);
   });
-  test('under 10 min of effort is not an activity', () => {
-    expect(detectWorkouts(hr.slice(0, 8 * 60), 55, 187, DEFAULT_PROFILE, swinging)).toEqual([]);
+  test('under 15 min of effort is not an activity', () => {
+    expect(detectWorkouts(hr.slice(0, 14 * 60), 55, 187, DEFAULT_PROFILE, swinging, 0)).toEqual([]);
   });
   test('a nap at an awake heart rate is dropped, a real one kept', () => {
     const s = (restingHr: number, isNap: boolean) => ({ start: restingHr, end: 0, isNap, restingHr }) as unknown as SleepSession;
@@ -594,7 +594,7 @@ describe('pauses inside a walk', () => {
       hr.push({ ts: t, bpm: !inBout ? 70 : still ? stillHr : 125 });
       gravity.push({ ts: t, x: still ? 0 : (t % 2) * 0.4, y: 0, z: 1 });
     }
-    return detectWorkouts(hr, 53, 191, DEFAULT_PROFILE, gravity);
+    return detectWorkouts(hr, 53, 191, DEFAULT_PROFILE, gravity, 0);
   };
   // The HR no longer has to drop in the pauses (followsMovement is gone): the walk rule rejects a
   // drive minute by minute, and waiting at a crossing keeps the HR up.
@@ -628,14 +628,22 @@ describe('walk detection', () => {
         gravity.push({ ts: t, x, y: 0, z: 1 });
       }
     }
-    return { hr, gravity, workouts: detectWorkouts(hr, 53, 191, DEFAULT_PROFILE, gravity) };
+    return { hr, gravity, workouts: detectWorkouts(hr, 53, 191, DEFAULT_PROFILE, gravity, 0) };
   };
   const rest = (minutes: number): Segment => ({ minutes, bpm: 70, steps: STILL });
 
-  test('a 10-min walk is one 10-min bout', () => {
-    const { workouts } = build(rest(20), { minutes: 10, bpm: 120, steps: WALK }, rest(20));
+  test('a 15-min walk is one 15-min bout', () => {
+    const { workouts } = build(rest(20), { minutes: 15, bpm: 120, steps: WALK }, rest(20));
     expect(workouts).toHaveLength(1);
-    expect([workouts[0].start, workouts[0].end]).toEqual([t0 + 20 * 60, t0 + 30 * 60]);
+    expect([workouts[0].start, workouts[0].end]).toEqual([t0 + 20 * 60, t0 + 35 * 60]);
+  });
+  test('a 12-min walk (or a hot shower) is no activity, yet its walking minutes are billed as effort', () => {
+    const { hr, gravity, workouts } = build(rest(20), { minutes: 12, bpm: 120, steps: WALK }, rest(20));
+    expect(workouts).toEqual([]);
+    const walking = walkingByMinute(gravity, t0, t0 + 52 * 60);
+    const billed = calories(hr, DEFAULT_PROFILE, 53, 191, 52 * 60, walking);
+    const atRest = calories(hr, DEFAULT_PROFILE, 53, 191, 52 * 60, () => false);
+    expect(billed).toBeGreaterThan(atRest + 50);
   });
   test('a 30-min drive with a moving wrist and a high HR is no activity, nor exercise calories', () => {
     // Mean |Δg| ≈ .1 g: every minute passed the old "wrist moving" gate (> .06 g).
@@ -645,9 +653,9 @@ describe('walk detection', () => {
     expect(gravity.some((g) => walking(g.ts))).toBe(false);
   });
   test('a drive then a walk: the bout covers the walk only', () => {
-    const { workouts } = build({ minutes: 20, bpm: 120, steps: DRIVE }, { minutes: 12, bpm: 125, steps: WALK });
+    const { workouts } = build({ minutes: 20, bpm: 120, steps: DRIVE }, { minutes: 16, bpm: 125, steps: WALK });
     expect(workouts).toHaveLength(1);
-    expect([workouts[0].start, workouts[0].end]).toEqual([t0 + 20 * 60, t0 + 32 * 60]);
+    expect([workouts[0].start, workouts[0].end]).toEqual([t0 + 20 * 60, t0 + 36 * 60]);
   });
   test('fidgeting at home with a raised HR is no activity', () => {
     expect(build({ minutes: 60, bpm: 115, steps: FIDGET }).workouts).toEqual([]);
@@ -662,5 +670,22 @@ describe('stress buckets while fidgeting', () => {
     const day = stressDay({ from: 0, to: 3600, hr, rr: [], gravity: g, restingHr: 53, stressRef: 76, baselineHrv: null, maxHr: 191 });
     expect(day.active).toBe(0);
     expect(day.low).toBe(60);
+  });
+});
+
+describe('WHOOP strain floor on detected activities', () => {
+  test('a walk below an activity Strain of 8 is billed in the day but not listed', () => {
+    const t0 = 1_796_857_200;
+    const hr: HRSample[] = [];
+    const gravity: GravitySample[] = [];
+    for (let t = t0; t < t0 + 3600; t++) {
+      const walking = t >= t0 + 600 && t < t0 + 600 + 20 * 60;
+      hr.push({ ts: t, bpm: walking ? 118 : 70 });
+      gravity.push({ ts: t, x: (t % 2) * (walking ? 0.4 : 0.05), y: 0, z: 1 });
+    }
+    const shape = detectWorkouts(hr, 55, 187, DEFAULT_PROFILE, gravity, 0);
+    expect(shape).toHaveLength(1);
+    expect(shape[0].strain).toBeLessThan(MIN_BOUT_STRAIN);
+    expect(detectWorkouts(hr, 55, 187, DEFAULT_PROFILE, gravity)).toEqual([]);
   });
 });

@@ -119,7 +119,7 @@ export default function StrainScreen() {
                   </Text>
                 </View>
                 <View style={{ flex: 1, gap: 3 }}>
-                  <Text style={[caps(11), { color: C.text }]}>Séance</Text>
+                  <Text style={[caps(11), { color: C.text }]}>{w.manual ? "Séance chronométrée" : "Séance"}</Text>
                   <Text style={{ color: C.text2, fontSize: 12, fontVariant: ["tabular-nums"] }}>
                     {`${hhmm((w.end - w.start) / 60)} · moy. ${w.avgHr} bpm · ${w.calories} kcal`}
                   </Text>
