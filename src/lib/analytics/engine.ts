@@ -5,6 +5,8 @@
  * Day model (simple and predictable):
  *  - Sleep & recovery of day D come from the main sleep that ENDS on D.
  *  - Strain, calories and zones of day D cover local midnight → midnight (or now).
+ *  - Workouts of day D: the sessions timed by hand in Live that START on D, plus the detected ones
+ *    that overlap no timed session.
  */
 import { baselineStatus, recoveryScore, rollingBaseline } from './recovery';
 import { anchorRR } from './hrv';
@@ -12,8 +14,18 @@ import { detectSleep } from './sleep';
 import { calories, strain, zoneSeconds } from './strain';
 import { max, mean, percentile, window } from './stats';
 import { awakeRestingHr, stressDay } from './stress';
-import { detectWorkouts, walkingByMinute } from './workouts';
-import type { DayMetrics, GravitySample, HRSample, Profile, RRSample, SkinSample, SleepSession, Workout } from './types';
+import { detectWorkouts, manualWorkout, walkingByMinute, withManual } from './workouts';
+import type {
+  DayMetrics,
+  GravitySample,
+  HRSample,
+  ManualSpan,
+  Profile,
+  RRSample,
+  SkinSample,
+  SleepSession,
+  Workout,
+} from './types';
 import { nightRespRate, nightSkinRaw } from './vitals';
 
 export type DayHistory = Pick<DayMetrics, 'day' | 'hrv' | 'restingHr' | 'strain' | 'sleepNeed' | 'sleepMinutes' | 'awakeRestHr'>;
@@ -38,6 +50,11 @@ export type DayInput = {
   alarms?: number[];
   /** Last moment the user was seen awake, using the app (unix s). */
   seenAwakeAt?: number | null;
+  /**
+   * Sessions timed by hand in Live that overlap the day (also one that started the day before).
+   * Scored from `hr`: one running past the loaded streams (an hour after midnight) is cut there.
+   */
+  manual?: ManualSpan[];
 };
 
 export type DayResult = {
@@ -192,7 +209,20 @@ export function analyzeDay(input: DayInput): DayResult {
   const dayStrain = dayHr.length > 0 ? Math.round(strain(dayHr, rhrForLoad, maxHr) * 10) / 10 : null;
   const dayGravity = window(input.gravity, dayStart, until);
   // Calories bill effort in walking minutes only: a drive or fidgeting at a high HR is not exercise.
+  // A session timed by hand counts whole: the user said they were exercising (weights barely walk).
   const isWalking = walkingByMinute(dayGravity, dayStart, until);
+  const manual = (input.manual ?? []).filter((m) => m.start < until && m.end > dayStart);
+  const effort = (ts: number) => isWalking(ts) || manual.some((m) => ts >= m.start && ts < m.end);
+  const workouts = withManual(
+    manual
+      .filter((m) => m.start >= dayStart && m.start < dayEnd)
+      .map((m) => manualWorkout(input.hr, m, rhrForLoad, maxHr, profile))
+      .filter((w): w is Workout => w !== null),
+    detectWorkouts(dayHr, rhrForLoad, maxHr, profile, dayGravity),
+    manual,
+  );
+  // Also a timed session the day doesn't own (started the evening before, ran past midnight).
+  const workoutSpans = [...workouts, ...manual].map((w): [number, number] => [w.start, w.end]);
 
   // Stress reference: the awake resting HR, averaged over recent days once there are three.
   const awakeRestHr = awakeRestingHr(
@@ -200,8 +230,11 @@ export function analyzeDay(input: DayInput): DayResult {
     dayGravity,
     dayStart,
     until,
-    // Every sleep is excluded, also one this day doesn't own (running across midnight, still going).
-    [...plausible, ...detected.filter((s) => !sessions.includes(s))].map((s) => [s.start, s.end]),
+    // Every sleep is excluded, also one this day doesn't own (running across midnight, still going),
+    // and every workout: a weights session can be still at a raised HR.
+    [...plausible, ...detected.filter((s) => !sessions.includes(s))]
+      .map((s): [number, number] => [s.start, s.end])
+      .concat(workoutSpans),
     rhrForLoad + 0.5 * (maxHr - rhrForLoad),
   );
   const pastAwake = history.map((h) => h.awakeRestHr).filter((v): v is number => v != null).slice(-14);
@@ -219,7 +252,7 @@ export function analyzeDay(input: DayInput): DayResult {
     sleepMinutes: main ? Math.round(main.asleep + napMinutes) : null,
     hrv,
     restingHr,
-    calories: Math.round(calories(dayHr, profile, rhrForLoad, maxHr, until - dayStart, isWalking)),
+    calories: Math.round(calories(dayHr, profile, rhrForLoad, maxHr, until - dayStart, effort)),
     avgHr: bpm.length ? Math.round(mean(bpm)!) : null,
     maxHr: max(bpm),
     zones: zoneSeconds(dayHr, maxHr),
@@ -242,13 +275,10 @@ export function analyzeDay(input: DayInput): DayResult {
             stressRef,
             baselineHrv: hrvBaseline?.mean ?? hrv,
             maxHr,
+            workouts: workoutSpans,
           })
         : null,
   };
 
-  return {
-    metrics,
-    sleeps,
-    workouts: detectWorkouts(dayHr, rhrForLoad, maxHr, profile, dayGravity),
-  };
+  return { metrics, sleeps, workouts };
 }

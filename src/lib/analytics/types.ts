@@ -63,7 +63,12 @@ export type Workout = {
   calories: number;
   /** Seconds spent in HR zones 1–5 (index 0 = zone 1). */
   zones: number[];
+  /** Timed by hand in Live rather than detected. */
+  manual?: true;
 };
+
+/** An activity timed by hand in Live (unix s). `paused`: seconds paused, informative only. */
+export type ManualSpan = { start: number; end: number; paused: number };
 
 export type BaselineStatus = 'calibrating' | 'provisional' | 'trusted';
 

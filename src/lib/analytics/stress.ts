@@ -9,8 +9,9 @@
  *   HRV term         log2(baseline RMSSD / RMSSD) × 1.5 → half the usual HRV ≈ 1.5
  *
  * Stress is the mean of both terms (HR alone when too few beats), clamped to 0–3. Buckets where the
- * body is moving (gravity) or the heart works above 50 % of its reserve are "activity", not stress:
- * exercise raises HR for a reason that is not stress. A heuristic, not a clinical measure.
+ * body is moving (gravity), the heart works above 50 % of its reserve, or that touch a workout are
+ * "activity", not stress: exercise raises HR for a reason that is not stress (a strength session
+ * sits at 110–150 bpm with a fairly still wrist). A heuristic, not a clinical measure.
  */
 import { hrvRmssd } from './hrv';
 import { lowerBound } from './stats';
@@ -67,8 +68,11 @@ export function stressDay(input: {
   stressRef?: number;
   baselineHrv: number | null;
   maxHr: number;
+  /** Workout spans [start, end): a bucket touching one is activity. */
+  workouts?: [number, number][];
 }): StressDay {
   const { from, to, hr, rr, gravity, restingHr, baselineHrv, maxHr } = input;
+  const workouts = input.workouts ?? [];
   const ref = input.stressRef ?? restingHr;
   const series: number[] = [];
   const out: StressDay = { series, avg: null, low: 0, medium: 0, high: 0, active: 0 };
@@ -107,7 +111,8 @@ export function stressDay(input: {
       continue;
     }
     const meanHr = hs / hn;
-    if (meanHr >= activeHr || (gn >= 10 && motion / gn > ACTIVE_G)) {
+    const inWorkout = workouts.some(([a, b]) => t < b && end > a);
+    if (inWorkout || meanHr >= activeHr || (gn >= 10 && motion / gn > ACTIVE_G)) {
       series.push(ACTIVITY);
       out.active += span / 60;
       continue;
@@ -133,15 +138,15 @@ export function latestStress(day: StressDay, dayStart: number, ts: number, maxAg
 
 /**
  * Awake resting HR over [from, to): 10th percentile of the 5-min mean HR of buckets that are awake
- * (outside `asleep` spans), still (no wrist motion) and below the effort threshold. Null with
- * fewer than six such buckets.
+ * and at rest (outside `excluded` spans: sleeps, workouts), still (no wrist motion) and below the
+ * effort threshold. Null with fewer than six such buckets.
  */
 export function awakeRestingHr(
   hr: HRSample[],
   gravity: GravitySample[],
   from: number,
   to: number,
-  asleep: [number, number][],
+  excluded: [number, number][],
   activeHr: number,
 ): number | null {
   const means: number[] = [];
@@ -166,7 +171,7 @@ export function awakeRestingHr(
       }
     }
     if (hn < STRESS_BUCKET_S * 0.5 || gn < 10 || motion / gn > MOVING_G) continue;
-    if (asleep.some(([a, b]) => end > a && t < b)) continue;
+    if (excluded.some(([a, b]) => end > a && t < b)) continue;
     const m = hs / hn;
     if (m >= activeHr) continue;
     means.push(m);

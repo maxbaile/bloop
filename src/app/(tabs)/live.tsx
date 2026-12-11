@@ -549,9 +549,7 @@ function ActivityView({
               textAlign: "center",
             }}
           >
-            Cette session n’est gardée que sur cet écran. Les efforts de plus de
-            10 minutes sont aussi détectés automatiquement à la synchro et
-            rejoignent ton Strain du jour.
+            Cette séance rejoint tes activités du jour et ton Strain du jour.
           </Text>
         </View>
       ) : (

@@ -6,7 +6,7 @@ import { analyzeDay, SLEEP_CONFIRM, type DayHistory } from '@/lib/analytics/engi
 import { effectiveMaxHr } from '@/lib/analytics/strain';
 import type { DayMetrics, Profile, SleepSession } from '@/lib/analytics/types';
 import { addDays, dayBounds, daysBetween } from '@/lib/dates';
-import { eventTimes, loadDays, loadSleeps, loadStreams, saveDay, type DB } from '@/lib/db/database';
+import { eventTimes, loadDays, loadManualWorkouts, loadSleeps, loadStreams, saveDay, type DB } from '@/lib/db/database';
 import { EventNum } from '@/lib/protocol/parse';
 
 const HISTORY_DAYS = 30;
@@ -43,7 +43,9 @@ export async function recomputeDays(
     const day = keys[i];
     const [dayStart, dayEnd] = dayBounds(day);
     const prior = await loadDays(db, addDays(day, -HISTORY_DAYS), addDays(day, -1));
-    const to = Math.min(dayEnd + SLEEP_CONFIRM, now);
+    const manual = await loadManualWorkouts(db, dayStart, dayEnd);
+    // A timed session that runs past the night's hour of confirmation is scored to its end.
+    const to = Math.min(Math.max(dayEnd + SLEEP_CONFIRM, ...manual.map((m) => m.end)), now);
     const [streams, saved, alarms] = await Promise.all([
       loadStreams(db, dayStart - LOOKBACK, to),
       loadSleeps(db, day, day),
@@ -64,6 +66,7 @@ export async function recomputeDays(
       previous: saved.map(({ day: _, ...s }): SleepSession => s),
       alarms,
       seenAwakeAt,
+      manual,
     });
     // Yield between days so the UI thread stays responsive during long recomputes.
     await new Promise((r) => setTimeout(r, 0));

@@ -1,6 +1,6 @@
 /**
  * Retroactive activity detection: sustained bouts of WALKING minutes (or running: same wrist
- * signature, stronger) whose mean HR stays above RHR + 40 % of heart-rate reserve, for ≥ 10 min
+ * signature, stronger) whose mean HR stays above RHR + 40 % of heart-rate reserve, for ≥ 15 min
  * (gaps ≤ 3 min merged). A bout starts at its first walking minute and ends at its last, so a drive
  * before or after a walk is never part of it.
  *
@@ -10,14 +10,19 @@
  * 521 kcal) was ~13 min of walking inside a drive. See isWalking for the rule and its numbers.
  *
  * The cost: efforts whose wrist doesn't swing like a walk (cycling, rowing, most weights) are not
- * detected, nor billed as exercise calories; Live tracks those by hand.
+ * detected, nor billed as exercise calories; Live tracks those by hand, and a session timed there
+ * replaces the detection over its span (manualWorkout, withManual).
  */
 import { calories, strain, zoneSeconds } from './strain';
 import { lowerBound, max, mean, median, window } from './stats';
-import type { GravitySample, HRSample, Profile, Workout } from './types';
+import type { GravitySample, HRSample, ManualSpan, Profile, Workout } from './types';
 
-/** Shortest activity. 10 min, not 15: the walk rule is specific enough, and the real walk was ~13 min. */
-const MIN_BOUT = 10 * 60;
+/**
+ * Shortest detected activity, as WHOOP's auto-detect. 15 min, not 10: on 2026-12-10 the 10–14 min
+ * bouts were a hot shower (HR 120–142, washing arm motion) and cooking, not exercise. Walking minutes
+ * outside a bout are still billed as effort (walkingByMinute); a session timed in Live has no minimum.
+ */
+const MIN_BOUT = 15 * 60;
 const MERGE_GAP = 3 * 60;
 /**
  * Share of a bout's measured minutes that must be walking. Merging gaps could otherwise chain the
@@ -25,6 +30,12 @@ const MERGE_GAP = 3 * 60;
  * crossings, is mostly walking.
  */
 const MIN_WALK_SHARE = 0.6;
+/**
+ * WHOOP auto-adds an activity only from 15 min and an activity Strain of 8 (its "Activity
+ * Auto-Detection" note). On 2026-12-10 this keeps the 34-min weights session (8.2) and drops the
+ * hot shower (5.5) and cooking (2.8); short or easy walks stay billed in the day, just not listed.
+ */
+export const MIN_BOUT_STRAIN = 8;
 
 /**
  * Walk rule, per minute, on the per-second change of the 1 Hz low-passed gravity vector (|Δg|, g):
@@ -47,6 +58,7 @@ export function detectWorkouts(
   maxHr: number,
   profile: Profile,
   gravity: GravitySample[],
+  minStrain = MIN_BOUT_STRAIN,
 ): Workout[] {
   if (hr.length < 600 || maxHr <= restingHr) return [];
   const threshold = restingHr + 0.4 * (maxHr - restingHr);
@@ -83,7 +95,43 @@ export function detectWorkouts(
         calories: Math.round(calories(bout, profile, restingHr, maxHr, end - start, walkingByMinute(gravity, start, end))),
         zones: zoneSeconds(bout, maxHr),
       };
-    });
+    })
+    .filter((w) => w.strain >= minStrain);
+}
+
+/**
+ * A session timed by hand in Live, scored from the stored HR over its whole span. Pauses are not
+ * cut out: Live also counts the time the phone was locked or the app in the background as paused,
+ * while the strap kept recording the effort, and rest between sets is part of a session. Every
+ * minute is billed as effort (no walk rule): the user said they were exercising. Null without HR
+ * (strap off or not synced yet): a later recompute scores it once the strap's history is in.
+ */
+export function manualWorkout(
+  hr: HRSample[],
+  span: ManualSpan,
+  restingHr: number,
+  maxHr: number,
+  profile: Profile,
+): Workout | null {
+  const bout = window(hr, span.start, span.end);
+  if (bout.length === 0) return null;
+  const bpm = bout.map((s) => s.bpm);
+  return {
+    start: span.start,
+    end: span.end,
+    avgHr: Math.round(mean(bpm)!),
+    maxHr: max(bpm)!,
+    strain: Math.round(strain(bout, restingHr, maxHr) * 10) / 10,
+    calories: Math.round(calories(bout, profile, restingHr, maxHr, span.end - span.start)),
+    zones: zoneSeconds(bout, maxHr),
+    manual: true,
+  };
+}
+
+/** Manual workouts plus the detected ones that overlap no manual span (the user's timing wins), by start. */
+export function withManual(manual: Workout[], detected: Workout[], spans: ManualSpan[]): Workout[] {
+  const kept = detected.filter((w) => !spans.some((s) => w.start < s.end && s.start < w.end));
+  return [...manual, ...kept].sort((a, b) => a.start - b.start);
 }
 
 /** Minutes of [from, to) with enough HR to judge (≥ 20 samples). */

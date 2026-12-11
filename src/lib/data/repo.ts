@@ -4,13 +4,15 @@
  */
 import { AppState } from 'react-native';
 
-import type { Profile } from '@/lib/analytics/types';
+import { effectiveMaxHr } from '@/lib/analytics/strain';
+import type { HRSample, ManualSpan, Profile } from '@/lib/analytics/types';
+import { manualWorkout } from '@/lib/analytics/workouts';
 import { DEFAULT_ALARM, type AlarmSettings } from '@/lib/alarm';
 import { exportToHealth, noteDaysRecomputed } from '@/lib/health';
 import { afterRecompute, refreshScheduled, requestPermission } from '@/lib/notifications';
 import { DEFAULT_NOTIF, type NotifSettings } from '@/lib/notifications/messages';
 import { addDays, dayKeyOfTs, todayKey } from '@/lib/dates';
-import { kvGet, kvSet, oldestHrTs, openDb, type DB } from '@/lib/db/database';
+import { addManualWorkout, addWorkout, kvGet, kvSet, loadDays, oldestHrTs, openDb, type DB } from '@/lib/db/database';
 import { seedDemo } from '@/lib/demo/seed';
 import { bumpData, getState, log, setState, type Mode } from '@/lib/store';
 
@@ -19,8 +21,10 @@ import { recomputeDays } from './recompute';
 /** Settings always live in the real database. */
 const settingsDb = () => openDb('bloop.db');
 
-export const currentDb = (): Promise<DB> =>
-  openDb(getState().mode === 'demo' ? 'bloop-demo.db' : 'bloop.db');
+/** The database a mode's data lives in. */
+export const modeDb = (mode: Mode): Promise<DB> => openDb(mode === 'demo' ? 'bloop-demo.db' : 'bloop.db');
+
+export const currentDb = (): Promise<DB> => modeDb(getState().mode);
 
 type Settings = {
   mode: Mode;
@@ -86,8 +90,8 @@ function lastSeenAwake(): number | null {
   return seenAwakeAt;
 }
 
-/** Bump when the engine gains a metric that past days should get (2: night vitals, 3: HR-anchored R-R, 4: beat continuity, 5: awake-in-bed edges, 3-h night, 6: HR coverage required, 7: workouts need motion, naps need a resting HR, 8: awake stress reference, calories billed on motion, 9: activity HR must drop when the wrist stops, 10: fidgeting is not activity for stress, 11: sleep stages from a model fitted on PSG, 12: awake-in-bed edges by their share of awake blocks, 13: activities and calories from walking minutes, not a moving wrist). */
-const ANALYTICS_VERSION = 13;
+/** Bump when the engine gains a metric that past days should get (2: night vitals, 3: HR-anchored R-R, 4: beat continuity, 5: awake-in-bed edges, 3-h night, 6: HR coverage required, 7: workouts need motion, naps need a resting HR, 8: awake stress reference, calories billed on motion, 9: activity HR must drop when the wrist stops, 10: fidgeting is not activity for stress, 11: sleep stages from a model fitted on PSG, 12: awake-in-bed edges by their share of awake blocks, 13: activities and calories from walking minutes, not a moving wrist, 14: activities timed in Live are workouts, billed as effort and kept out of stress; detected activities need 15 min and an activity Strain of 8, as WHOOP). */
+const ANALYTICS_VERSION = 14;
 
 /** Recompute the last 30 days once after an engine upgrade, else from `fallbackDay`. */
 export async function recomputeAfterUpgrade(fallbackDay: string) {
@@ -133,6 +137,31 @@ export async function recompute(fromDay?: string) {
     if (recomputing === next) recomputing = null;
   });
   return next;
+}
+
+/** Shortest timed activity kept: a start tapped by mistake is not a workout. */
+const MIN_MANUAL_S = 60;
+
+/**
+ * Keeps an activity timed in Live and re-scores its day so it shows at once. Strap: stored as a
+ * span the engine scores from the stored HR; resolves once stored, the recompute runs on. Demo: the
+ * live demo HR is never stored and the demo day is not recomputed, so the workout row is scored
+ * from the session's own samples. `mode`: the one the activity was recorded in.
+ */
+export async function saveManualActivity(span: ManualSpan, samples: HRSample[], mode: Mode) {
+  if (span.end - span.start < MIN_MANUAL_S) return;
+  const day = dayKeyOfTs(span.start);
+  if (mode === 'strap') {
+    await addManualWorkout(await openDb('bloop.db'), span);
+    recompute(day).catch((e) => log(`Analyse après l’activité échouée : ${(e as Error).message}`));
+    return;
+  }
+  const db = await openDb('bloop-demo.db');
+  const { profile } = getState();
+  const restingHr = (await loadDays(db, day, day))[0]?.restingHr ?? 60;
+  const w = manualWorkout(samples, span, restingHr, effectiveMaxHr(profile), profile);
+  if (w) await addWorkout(db, day, w);
+  bumpData();
 }
 
 export async function ensureDemoSeeded(force = false) {

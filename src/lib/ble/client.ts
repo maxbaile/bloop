@@ -578,7 +578,8 @@ class StrapClient {
     }
   }
 
-  private async flushLive() {
+  /** Writes the buffered live HR now (also called when a timed activity ends, before it is scored). */
+  async flushLive() {
     // Live R-R are NOT stored: the strap's history carries the same beats, and both copies
     // (stamped a second apart) would corrupt beat-to-beat HRV. They only feed the live HRV.
     this.liveRr = [];
