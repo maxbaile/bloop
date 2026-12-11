@@ -1,8 +1,10 @@
 import * as Haptics from 'expo-haptics';
-import { Pressable, Switch, View } from 'react-native';
+import { Stack } from 'expo-router';
+import { Pressable, Text, View } from 'react-native';
 
-import { Body, Label, Num } from '@/components/text';
-import { Button, Card, Icon, Screen, Section } from '@/components/ui';
+import { ChoiceChip, Group, ToggleRow } from '@/components/ds-rows';
+import { DetailHeader, PanelButton } from '@/components/panel';
+import { Icon, Screen, Tile } from '@/components/ui';
 import { formatAlarm, nextWake, type AlarmSettings } from '@/lib/alarm';
 import { strap } from '@/lib/ble/client';
 import { saveSetting } from '@/lib/data/repo';
@@ -39,32 +41,11 @@ function Stepper({ value, onChange, step, max }: { value: number; onChange: (v: 
       <Pressable onPress={() => move(1)} hitSlop={12} style={{ padding: S.sm }}>
         <Icon name="chevron.up" color={C.text2} size={18} />
       </Pressable>
-      <Num size={64}>{String(value).padStart(2, '0')}</Num>
+      <Text style={{ color: C.text, fontSize: 64, fontWeight: '700', fontVariant: ['tabular-nums'] }}>{String(value).padStart(2, '0')}</Text>
       <Pressable onPress={() => move(-1)} hitSlop={12} style={{ padding: S.sm }}>
         <Icon name="chevron.down" color={C.text2} size={18} />
       </Pressable>
     </View>
-  );
-}
-
-function Chip({ label, on, onPress }: { label: string; on: boolean; onPress: () => void }) {
-  return (
-    <Pressable
-      onPress={() => {
-        Haptics.selectionAsync();
-        onPress();
-      }}
-      style={{
-        flex: 1,
-        alignItems: 'center',
-        paddingVertical: 10,
-        borderRadius: 10,
-        backgroundColor: on ? C.text : C.cardHigh,
-      }}>
-      <Label size={14} color={on ? C.bg : C.text2}>
-        {label}
-      </Label>
-    </Pressable>
   );
 }
 
@@ -77,52 +58,47 @@ export default function Alarm() {
   const planned = nextWake(alarm);
 
   return (
-    <Screen header glow="#1A1530">
-      <View style={{ gap: S.xs }}>
-        <Label size={14} color={C.text2}>
-          Réveil intelligent
-        </Label>
-        <Body color={C.text2} size={14}>
-          Le bracelet vibre au poignet, en silence. Dans la fenêtre choisie, Bloop te réveille au premier moment de sommeil
-          léger ; l’alarme du bracelet reste programmée en secours, même si le téléphone est loin.
-        </Body>
-      </View>
+    <Screen glow={C.pageTop} bg={C.page}>
+      <Stack.Screen options={{ headerShown: false }} />
+      <DetailHeader title="Réveil intelligent" />
+      <Text style={{ color: C.text2, fontSize: 14, lineHeight: 20 }}>
+        Le bracelet vibre au poignet, en silence. Dans la fenêtre choisie, Bloop te réveille au premier moment de sommeil
+        léger ; l’alarme du bracelet reste programmée en secours, même si le téléphone est loin.
+      </Text>
 
-      <Card style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
-        <View style={{ gap: 2 }}>
-          <Label color={C.text}>Réveil</Label>
-          <Body size={13} color={C.text2}>
-            {alarm.enabled ? (planned ? `Prochain : ${when(planned)}` : 'Aucun jour actif') : 'Désactivé'}
-          </Body>
-        </View>
-        <Switch value={alarm.enabled} onValueChange={(enabled) => update({ enabled })} trackColor={{ true: C.rem }} />
-      </Card>
+      <Tile style={{ paddingVertical: 0 }}>
+        <ToggleRow
+          title="Réveil"
+          sub={alarm.enabled ? (planned ? `Prochain : ${when(planned)}` : 'Aucun jour actif') : 'Désactivé'}
+          value={alarm.enabled}
+          onChange={(enabled) => update({ enabled })}
+          last
+        />
+      </Tile>
 
-      <Card style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: S.lg, opacity: alarm.enabled ? 1 : 0.5 }}>
+      <Tile style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: S.lg, opacity: alarm.enabled ? 1 : 0.5 }}>
         <Stepper value={alarm.hour} step={1} max={24} onChange={(hour) => update({ hour })} />
-        <Num size={56} color={C.text2}>
-          :
-        </Num>
+        <Text style={{ color: C.text2, fontSize: 56, fontWeight: '700' }}>:</Text>
         <Stepper value={alarm.minute} step={5} max={60} onChange={(minute) => update({ minute })} />
-      </Card>
+      </Tile>
 
-      <Section title="Fenêtre de réveil">
+      <Group title="Fenêtre de réveil">
         <View style={{ flexDirection: 'row', gap: S.sm }}>
           {WINDOWS.map((w) => (
-            <Chip key={w} label={w === 0 ? 'Exact' : `${w} min`} on={alarm.window === w} onPress={() => update({ window: w })} />
+            <ChoiceChip key={w} label={w === 0 ? 'Exact' : `${w} min`} on={alarm.window === w} onPress={() => update({ window: w })} />
           ))}
         </View>
-        <Body size={13} color={C.text3}>
+        <Text style={{ color: C.text3, fontSize: 13, lineHeight: 18 }}>
           {alarm.window
             ? `Entre ${formatAlarm(shift(alarm, -alarm.window))} et ${formatAlarm(alarm)}, selon ton sommeil.`
             : `À ${formatAlarm(alarm)} précises.`}
-        </Body>
-      </Section>
+        </Text>
+      </Group>
 
-      <Section title="Jours">
+      <Group title="Jours">
         <View style={{ flexDirection: 'row', gap: S.xs }}>
           {WEEK.map((d) => (
-            <Chip
+            <ChoiceChip
               key={d}
               label={DAY_LETTER[d]}
               on={alarm.days[d]}
@@ -130,13 +106,13 @@ export default function Alarm() {
             />
           ))}
         </View>
-      </Section>
+      </Group>
 
-      <Section title="Bracelet">
-        <Card style={{ gap: S.md }}>
+      <Group title="Bracelet">
+        <Tile style={{ gap: S.md }}>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: S.sm }}>
             <Icon name={armed ? 'checkmark.circle.fill' : 'exclamationmark.circle'} color={armed ? C.green : C.text3} />
-            <Body size={14} color={C.text2} style={{ flex: 1 }}>
+            <Text style={{ color: C.text2, fontSize: 14, lineHeight: 20, flex: 1 }}>
               {mode === 'demo'
                 ? 'Mode démo : rien n’est envoyé au bracelet.'
                 : armed
@@ -144,12 +120,12 @@ export default function Alarm() {
                   : alarm.enabled
                     ? 'Sera programmé à la prochaine connexion du bracelet.'
                     : 'Aucune alarme sur le bracelet.'}
-            </Body>
+            </Text>
           </View>
-          <Button title="Tester : vibration dans 1 min" kind="secondary" icon="alarm" disabled={!connected} onPress={() => strap.testAlarm(60)} />
-          <Button title="Vibrer maintenant" kind="secondary" icon="waveform" disabled={!connected} onPress={() => strap.buzz(2)} />
-        </Card>
-      </Section>
+          <PanelButton title="Tester : vibration dans 1 min" kind="secondary" icon="alarm" disabled={!connected} onPress={() => strap.testAlarm(60)} />
+          <PanelButton title="Vibrer maintenant" kind="secondary" icon="waveform" disabled={!connected} onPress={() => strap.buzz(2)} />
+        </Tile>
+      </Group>
     </Screen>
   );
 }

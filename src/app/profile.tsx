@@ -2,8 +2,8 @@ import { router } from 'expo-router';
 import { useState, type ReactNode } from 'react';
 import { Pressable, ScrollView, Text, TextInput, View } from 'react-native';
 
-import { caps } from '@/components/panel';
-import { Button, Tile } from '@/components/ui';
+import { caps, PanelButton } from '@/components/panel';
+import { Tile } from '@/components/ui';
 import { tanakaMaxHr } from '@/lib/analytics/strain';
 import type { Profile } from '@/lib/analytics/types';
 import { updateProfile } from '@/lib/data/repo';
@@ -131,7 +131,7 @@ export default function ProfileScreen() {
         profil recalcule les 30 derniers jours.
       </Text>
 
-      <Button title={saving ? 'Enregistrement…' : 'Enregistrer'} onPress={save} disabled={saving} />
+      <PanelButton title={saving ? 'Enregistrement…' : 'Enregistrer'} onPress={save} disabled={saving} />
     </ScrollView>
   );
 }

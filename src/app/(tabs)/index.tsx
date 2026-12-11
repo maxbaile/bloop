@@ -11,8 +11,7 @@ import { caps, openActivity, openTrend, Trend } from '@/components/panel';
 import { Ring } from '@/components/ring';
 import { StrainRecoveryChart } from '@/components/strain-recovery-chart';
 import { STRESS_COLOR, STRESS_LABEL } from '@/components/stress';
-import { Label } from '@/components/text';
-import { Icon, Pill, Screen, Tile } from '@/components/ui';
+import { Icon, Screen, Tile } from '@/components/ui';
 import { useDay } from '@/hooks/use-day';
 import { useHealth } from '@/hooks/use-health';
 import { useLiveStress } from '@/hooks/use-live-stress';
@@ -27,7 +26,7 @@ import { STRESS_BUCKET_S, stressLevel } from '@/lib/analytics/stress';
 import { addDays, ago, clock, dayBounds, dayTitle, hhmm, shortDay, todayKey } from '@/lib/dates';
 import { strap } from '@/lib/ble/client';
 import { useApp } from '@/lib/store';
-import { C, recoveryColor, S } from '@/theme';
+import { C, R, recoveryColor, S } from '@/theme';
 
 // Sampled from WHOOP's 2025 home: a slate page, lighter flat cards.
 const TRACK = '#30373C';
@@ -238,11 +237,9 @@ function Header({ day, onPrev, onNext }: { day: string; onPrev: () => void; onNe
         </Pressable>
       </View>
       {mode === 'demo' ? (
-        <Pill>
-          <Label size={11} color={C.yellow}>
-            Démo
-          </Label>
-        </Pill>
+        <View style={{ backgroundColor: C.tileFill, borderRadius: R.pill, paddingHorizontal: 10, paddingVertical: 5 }}>
+          <Text style={[caps(11), { color: C.yellow }]}>Démo</Text>
+        </View>
       ) : (
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
           <SyncButton />

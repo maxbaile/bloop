@@ -2,6 +2,7 @@
  * Building blocks of the detail screens (stress, strain…), in WHOOP's restrained style: small
  * spaced capitals, flat dark panels, a gradient-bordered insight, a centred header.
  */
+import * as Haptics from "expo-haptics";
 import { LinearGradient } from "expo-linear-gradient";
 import { router } from "expo-router";
 import type { SFSymbol } from "expo-symbols";
@@ -299,5 +300,57 @@ export function VsUsual({ day }: { day: string }) {
         {" par rapport aux 30 derniers jours"}
       </Text>
     </>
+  );
+}
+
+/**
+ * WHOOP's call to action: a full-width pill, spaced capitals. `primary` is white with dark text,
+ * `secondary` a translucent chip with white text, `danger` red text on a chip. `size="compact"` fits
+ * two side by side.
+ */
+export function PanelButton({
+  title,
+  onPress,
+  kind = "primary",
+  icon,
+  disabled,
+  size = "regular",
+}: {
+  title: string;
+  onPress: () => void;
+  kind?: "primary" | "secondary" | "danger";
+  icon?: SFSymbol;
+  disabled?: boolean;
+  size?: "regular" | "compact";
+}) {
+  const bg = kind === "primary" ? C.text : kind === "danger" ? CHIP : C.tileFill;
+  const fg = kind === "primary" ? C.page : kind === "danger" ? C.red : C.text;
+  const compact = size === "compact";
+  return (
+    <Pressable
+      disabled={disabled}
+      accessibilityRole="button"
+      accessibilityState={{ disabled: !!disabled }}
+      onPress={() => {
+        Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+        onPress();
+      }}
+      style={({ pressed }) => ({
+        height: compact ? 44 : 50,
+        borderRadius: compact ? 22 : 25,
+        backgroundColor: bg,
+        opacity: disabled ? 0.4 : pressed ? 0.8 : 1,
+        flexDirection: "row",
+        alignItems: "center",
+        justifyContent: "center",
+        gap: S.sm,
+        paddingHorizontal: S.md,
+      })}
+    >
+      {icon && <Icon name={icon} color={fg} size={compact ? 14 : 16} />}
+      <Text numberOfLines={1} style={[caps(compact ? 11 : 13), { color: fg, letterSpacing: compact ? 1.1 : 1.4 }]}>
+        {title}
+      </Text>
+    </Pressable>
   );
 }

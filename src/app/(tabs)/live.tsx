@@ -1,7 +1,6 @@
 import type { SFSymbol } from "expo-symbols";
 import * as Haptics from "expo-haptics";
 import { router } from "expo-router";
-import type { ReactNode } from "react";
 import { Pressable, Text, useWindowDimensions, View } from "react-native";
 
 import {
@@ -11,10 +10,10 @@ import {
   ZoneBar,
   ZoneTimes,
 } from "@/components/live-hr";
-import { caps } from "@/components/panel";
+import { caps, PanelButton } from "@/components/panel";
 import { Ring } from "@/components/ring";
 import { STRESS_COLOR, STRESS_LABEL } from "@/components/stress";
-import { Button, Icon, Screen } from "@/components/ui";
+import { Icon, Screen, Tile } from "@/components/ui";
 import { useDay } from "@/hooks/use-day";
 import { useLiveStress } from "@/hooks/use-live-stress";
 import { useToday } from "@/hooks/use-now";
@@ -125,33 +124,6 @@ function TopBar() {
   );
 }
 
-function Tile({
-  children,
-  onPress,
-  style,
-}: {
-  children: ReactNode;
-  onPress?: () => void;
-  style?: object;
-}) {
-  const base = {
-    backgroundColor: C.tile,
-    borderRadius: 12,
-    padding: S.md,
-    gap: 6,
-  };
-  return onPress ? (
-    <Pressable
-      onPress={onPress}
-      style={({ pressed }) => [base, style, { opacity: pressed ? 0.75 : 1 }]}
-    >
-      {children}
-    </Pressable>
-  ) : (
-    <View style={[base, style]}>{children}</View>
-  );
-}
-
 function TileHead({
   icon,
   label,
@@ -238,7 +210,7 @@ function IdleView({
       <ZoneBar hr={hr} maxHr={maxHr} />
 
       <View style={{ flexDirection: "row", flexWrap: "wrap", gap: S.sm }}>
-        <Tile style={{ width: tileW }}>
+        <Tile compact style={{ width: tileW }}>
           <TileHead icon="waveform.path.ecg" label="VFC live" />
           <Big
             value={
@@ -250,7 +222,7 @@ function IdleView({
             {hrvCaption(mode === "demo" ? null : liveHrvAt, now)}
           </Text>
         </Tile>
-        <Tile style={{ width: tileW }} onPress={() => router.push("/stress")}>
+        <Tile compact style={{ width: tileW }} onPress={() => router.push("/stress")}>
           <TileHead icon="gauge.with.needle" label="Stress" chevron />
           <Big
             value={stress.value === null ? "—" : num(stress.value)}
@@ -266,12 +238,12 @@ function IdleView({
                 : "Base en calcul"}
           </Text>
         </Tile>
-        <Tile style={{ width: tileW }}>
+        <Tile compact style={{ width: tileW }}>
           <TileHead icon="heart.text.square" label="FC max" />
           <Big value={String(maxHr)} unit="bpm" />
           <Text style={{ color: C.text3, fontSize: 12 }}>Repère des zones</Text>
         </Tile>
-        <Tile style={{ width: tileW }}>
+        <Tile compact style={{ width: tileW }}>
           <TileHead icon="battery.75percent" label="Batterie" />
           <Big
             value={
@@ -319,14 +291,14 @@ function StrapCard() {
   const lastRecords = useApp((s) => s.lastSyncRecords);
   if (!device)
     return (
-      <Button
+      <PanelButton
         title="Associer mon bracelet"
         icon="plus"
         onPress={() => router.push("/pair")}
       />
     );
   return (
-    <Tile style={{ gap: S.md, padding: S.lg }}>
+    <Tile style={{ gap: S.md }}>
       <TileHead icon="arrow.triangle.2.circlepath" label="Bracelet" />
       <Text style={{ color: C.text2, fontSize: 14 }}>
         {syncing
@@ -337,19 +309,21 @@ function StrapCard() {
       </Text>
       <View style={{ flexDirection: "row", gap: S.sm }}>
         <View style={{ flex: 1 }}>
-          <Button
+          <PanelButton
             title="Synchroniser"
             icon="arrow.triangle.2.circlepath"
             kind="secondary"
+            size="compact"
             disabled={conn !== "connected" || !!syncing}
             onPress={() => strap.syncNow()}
           />
         </View>
         <View style={{ flex: 1 }}>
-          <Button
+          <PanelButton
             title="Faire vibrer"
             icon="waveform"
             kind="secondary"
+            size="compact"
             disabled={conn !== "connected"}
             onPress={() => strap.buzz(1)}
           />
@@ -541,7 +515,7 @@ function ActivityView({
 
       {done ? (
         <View style={{ gap: S.sm }}>
-          <ActionButton label="Fermer" onPress={closeActivity} primary />
+          <PanelButton title="Fermer" onPress={closeActivity} />
           <Text
             style={{
               color: C.text3,
@@ -556,15 +530,15 @@ function ActivityView({
       ) : (
         <View style={{ flexDirection: "row", gap: S.sm }}>
           <View style={{ flex: 1 }}>
-            <ActionButton
-              label={paused ? "Reprendre" : "Pause"}
+            <PanelButton
+              title={paused ? "Reprendre" : "Pause"}
+              kind="secondary"
               onPress={togglePause}
             />
           </View>
           <View style={{ flex: 1 }}>
-            <ActionButton
-              label="Terminer"
-              primary
+            <PanelButton
+              title="Terminer"
               onPress={() => {
                 Haptics.notificationAsync(
                   Haptics.NotificationFeedbackType.Success,
@@ -605,39 +579,5 @@ function Stat({
         {value}
       </Text>
     </View>
-  );
-}
-
-function ActionButton({
-  label,
-  onPress,
-  primary,
-}: {
-  label: string;
-  onPress: () => void;
-  primary?: boolean;
-}) {
-  return (
-    <Pressable
-      onPress={onPress}
-      accessibilityRole="button"
-      style={({ pressed }) => ({
-        height: 50,
-        borderRadius: 25,
-        backgroundColor: primary ? C.text : C.tile,
-        alignItems: "center",
-        justifyContent: "center",
-        opacity: pressed ? 0.8 : 1,
-      })}
-    >
-      <Text
-        style={[
-          caps(13),
-          { color: primary ? C.page : C.text, letterSpacing: 1.4 },
-        ]}
-      >
-        {label}
-      </Text>
-    </Pressable>
   );
 }

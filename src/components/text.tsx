@@ -27,12 +27,3 @@ export function Num({ color = C.text, size = 32, style, ...p }: P) {
 export function Body({ color = C.text, size = 15, style, ...p }: P) {
   return <Text {...p} style={[{ fontSize: size, color, lineHeight: size * 1.4 }, style as TextStyle]} />;
 }
-
-export function Title({ color = C.text, size = 22, style, ...p }: P) {
-  return (
-    <Text
-      {...p}
-      style={[{ fontFamily: F.num, fontSize: size, color, letterSpacing: 0.6, textTransform: 'uppercase' }, style as TextStyle]}
-    />
-  );
-}
