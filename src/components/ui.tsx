@@ -1,13 +1,10 @@
-import * as Haptics from 'expo-haptics';
 import { LinearGradient } from 'expo-linear-gradient';
 import { SymbolView, type SFSymbol } from 'expo-symbols';
 import type { ReactNode } from 'react';
 import { Pressable, ScrollView, View, type ScrollViewProps, type ViewStyle } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { C, R, S } from '@/theme';
-
-import { Label } from './text';
+import { C, S } from '@/theme';
 
 /** Full-screen scroll container with the signature top glow. */
 export function Screen({
@@ -46,21 +43,6 @@ export function Screen({
   );
 }
 
-export function Card({ children, style, onPress }: { children: ReactNode; style?: ViewStyle; onPress?: () => void }) {
-  const body = <View style={[{ backgroundColor: C.card, borderRadius: R.card, padding: S.lg }, style]}>{children}</View>;
-  if (!onPress) return body;
-  return (
-    <Pressable
-      onPress={() => {
-        Haptics.selectionAsync();
-        onPress();
-      }}
-      style={({ pressed }) => ({ opacity: pressed ? 0.75 : 1, transform: [{ scale: pressed ? 0.985 : 1 }] })}>
-      {body}
-    </Pressable>
-  );
-}
-
 /** A flat WHOOP tile on the page colour (home, live, more); pressable when given `onPress`. */
 export function Tile({
   children,
@@ -81,20 +63,6 @@ export function Tile({
     </Pressable>
   ) : (
     <View style={[base, style]}>{children}</View>
-  );
-}
-
-export function Section({ title, right, children }: { title: string; right?: ReactNode; children: ReactNode }) {
-  return (
-    <View style={{ gap: S.sm }}>
-      <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingHorizontal: 2 }}>
-        <Label size={14} color={C.text}>
-          {title}
-        </Label>
-        {right}
-      </View>
-      {children}
-    </View>
   );
 }
 

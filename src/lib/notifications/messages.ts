@@ -80,7 +80,7 @@ export function bedtimeMessage(wake: number, needMin: number): Message {
 export const journalMessage: Message = {
   title: 'Journal du jour',
   body: '30 secondes pour noter ta soirée d’hier : Bloop mesure ce qui change vraiment ta Recovery.',
-  url: '/journal',
+  url: '/journal/log',
 };
 
 export const batteryMessage = (pct: number): Message => ({

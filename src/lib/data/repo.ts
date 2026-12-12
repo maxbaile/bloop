@@ -6,16 +6,19 @@ import { AppState } from 'react-native';
 
 import { effectiveMaxHr } from '@/lib/analytics/strain';
 import { labelFor, withAnswer } from '@/lib/analytics/activity-learn';
+import { customKey, type CustomBehavior } from '@/lib/analytics/journal-catalog';
 import type { HRSample, LabelAnswer, ManualSpan, Profile, Workout } from '@/lib/analytics/types';
 import { manualWorkout } from '@/lib/analytics/workouts';
 import { DEFAULT_ALARM, type AlarmSettings } from '@/lib/alarm';
 import { exportToHealth, noteDaysRecomputed } from '@/lib/health';
-import { afterRecompute, refreshScheduled, requestPermission } from '@/lib/notifications';
+import { afterRecompute, refreshJournalReminder, refreshScheduled, requestPermission } from '@/lib/notifications';
 import { DEFAULT_NOTIF, type NotifSettings } from '@/lib/notifications/messages';
 import { addDays, dayKeyOfTs, todayKey } from '@/lib/dates';
 import {
+  addCustomBehavior,
   addManualWorkout,
   addWorkout,
+  deleteCustomBehavior,
   deleteLabels,
   deleteManualWorkout,
   deleteWorkout,
@@ -24,8 +27,11 @@ import {
   loadDays,
   loadLabels,
   oldestHrTs,
+  loadTracked,
   openDb,
   saveLabel,
+  saveTracked,
+  setJournal,
   type DB,
 } from '@/lib/db/database';
 import { seedDemo } from '@/lib/demo/seed';
@@ -83,8 +89,8 @@ export async function saveSetting<K extends keyof Settings>(key: K, value: Setti
   await kvSet(await settingsDb(), key, value);
 }
 
-/** Bump when the demo gains data (2: stress + journal, 3: night vitals, 4: workouts swing the wrist like a walk). */
-const DEMO_SEED_VERSION = 4;
+/** Bump when the demo gains data (2: stress + journal, 3: night vitals, 4: workouts swing the wrist like a walk, 5: journal follow-ups and unlocked insights). */
+const DEMO_SEED_VERSION = 5;
 
 let recomputing: Promise<void> | null = null;
 
@@ -222,6 +228,59 @@ export async function deleteManualActivity(w: Workout & { day: string }) {
   await deleteWorkout(db, w.start);
   bumpData();
   if (mode === 'strap') recompute(w.day).catch((e) => log(`Analyse après la suppression échouée : ${(e as Error).message}`));
+}
+
+// ── Journal ──────────────────────────────────────────────────────────────────
+// Answers, tracked and custom behaviours live in the mode's database, beside the days they explain.
+// None of it feeds the analytics engine: no recompute, no ANALYTICS_VERSION.
+
+/** Saves (null: clears) a journal answer for `day`, with its optional follow-ups. */
+export async function answerJournal(
+  day: string,
+  key: string,
+  value: 0 | 1 | null,
+  amount: number | null = null,
+  time: number | null = null,
+) {
+  await setJournal(await currentDb(), day, key, value, value === 1 ? amount : null, value === 1 ? time : null);
+  bumpData();
+  refreshJournalReminder().catch((e) => log(`Rappel du journal : ${(e as Error).message}`));
+}
+
+/** Changes of the tracked list, one at a time: each reads the list the previous one saved. */
+let trackedEdits: Promise<unknown> = Promise.resolve();
+function editTracked(change: (tracked: string[]) => string[]): Promise<void> {
+  const run = trackedEdits.then(async () => {
+    const db = await currentDb();
+    await saveTracked(db, change(await loadTracked(db)));
+  });
+  trackedEdits = run.catch(() => {});
+  return run;
+}
+
+/** Tracks (or stops tracking) a behaviour; a newly tracked one is asked last. */
+export async function setBehaviorTracked(key: string, on: boolean) {
+  await editTracked((list) => {
+    const tracked = list.filter((k) => k !== key);
+    return on ? [...tracked, key] : tracked;
+  });
+  bumpData();
+}
+
+/** Adds the user's own yes/no behaviour and tracks it; returns its key. */
+export async function createCustomBehavior(b: Omit<CustomBehavior, 'key'>): Promise<string> {
+  const db = await currentDb();
+  const key = customKey();
+  await addCustomBehavior(db, { ...b, key }, nowS());
+  await editTracked((list) => [...list.filter((k) => k !== key), key]);
+  bumpData();
+  return key;
+}
+
+/** Deletes a custom behaviour and its answers. */
+export async function removeCustomBehavior(key: string) {
+  await deleteCustomBehavior(await currentDb(), key);
+  bumpData();
 }
 
 export async function ensureDemoSeeded(force = false) {
