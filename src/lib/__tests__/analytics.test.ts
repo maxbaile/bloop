@@ -77,7 +77,12 @@ describe('engine on simulated strap data', () => {
   });
 
   test('resting HR tracks truth', () => {
-    for (const r of results) expect(Math.abs(r.metrics.restingHr! - r.truth.rhr)).toBeLessThanOrEqual(3);
+    // The simulator's rhr is the sleeping floor (its deep sleep sits 1 bpm below, light 3 above);
+    // resting HR is a deep-sleep average, as WHOOP's, so it lands at or a little above the floor.
+    for (const r of results) {
+      expect(r.metrics.restingHr! - r.truth.rhr).toBeGreaterThanOrEqual(-1);
+      expect(r.metrics.restingHr! - r.truth.rhr).toBeLessThanOrEqual(4);
+    }
   });
 
   test('calibrates first, then scores recovery', () => {
