@@ -10,6 +10,7 @@ import type { BaselineStatus } from './types';
 
 export type Baseline = { mean: number; sd: number; n: number };
 
+/** Nights with HRV, tonight included, before the first Recovery (as the calibration tile says). */
 const MIN_NIGHTS = 4;
 const TRUST_NIGHTS = 14;
 const SD_FLOOR = { hrv: 5, rhr: 2 };
@@ -18,10 +19,14 @@ export function baselineStatus(n: number): BaselineStatus {
   return n < MIN_NIGHTS ? 'calibrating' : n < TRUST_NIGHTS ? 'provisional' : 'trusted';
 }
 
-/** Trailing-window baseline over the last `n` valid nights (most recent last). */
+/**
+ * Trailing-window baseline over the last `n` valid nights before tonight (most recent last). Tonight
+ * is the MIN_NIGHTS-th night once MIN_NIGHTS − 1 came before it: requiring MIN_NIGHTS before it put
+ * the first Recovery a night after the one the calibration countdown announced.
+ */
 export function rollingBaseline(values: (number | null)[], kind: 'hrv' | 'rhr', n = 30): Baseline | null {
   const valid = values.filter((v): v is number => v !== null && Number.isFinite(v)).slice(-n);
-  if (valid.length < MIN_NIGHTS) return null;
+  if (valid.length < MIN_NIGHTS - 1) return null;
   return { mean: mean(valid)!, sd: Math.max(SD_FLOOR[kind], sd(valid) ?? 0), n: valid.length };
 }
 
