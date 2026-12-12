@@ -109,3 +109,7 @@ bun tools/decode-capture.ts capture.jsonl
 Protocole documenté par la communauté : `johnmiddleton12/my-whoop` (4.0), `b-nnett/goose` (5.0), NOOP.
 NOOP est sous licence PolyForm Noncommercial 1.0.0. Bloop ne reprend pas son code : c'est une réécriture indépendante
 à partir des faits du protocole (documentés et vérifiés sur un vrai bracelet) et de méthodes scientifiques publiées.
+
+Le modèle des phases de sommeil est entraîné sur deux jeux de données PhysioNet sous licence ODC-By 1.0 :
+« Motion and heart rate from a wrist-worn wearable and labeled sleep from polysomnography » (Walch et al., 2019)
+et « bidsleep » (Song et al.). Les données ne sont pas incluses dans l'app, seuls les poids du modèle le sont.

@@ -7,9 +7,9 @@
  *    (> 20 min). HR-confirmed against the day's median. Lying still awake in bed (phone in hand,
  *    before sleep or after waking) is still for the accelerometer: 5-min blocks at the edges whose
  *    HR sits well above the session's sleeping HR are trimmed off. ≥ 3 h = night, else nap.
- * 3. Staging per 30 s epoch: a small hidden-Markov model over session-normalized HR, HR
- *    variability, wrist movement and night position, fitted on wrist data scored against
- *    polysomnography (see stageEpochs).
+ * 3. Staging per 30 s epoch: a small softmax + hidden-Markov model over drift-robust HR level,
+ *    HR variability, wrist movement and night position, fitted on open wrist datasets scored
+ *    against polysomnography and an EEG headband (see stageEpochs).
  *
  * EEG-free staging tops out around 65–73 % epoch agreement in the literature: treat stages,
  * especially deep minutes, as estimates.
@@ -136,96 +136,204 @@ function findRuns(ep: Epoch[], like: boolean[]): Run[] {
 }
 
 /**
- * Stage model, fitted on the 31 nights of the PhysioNet "sleep-accel" dataset (Walch et al.,
- * Sleep 2019, ODC-By 1.0: wrist HR and accelerometer against polysomnography), with our own
- * features and code. Classes: wake, light (N1+N2), deep (N3), REM. Features per 30-s epoch:
- *   0. HR (±5 epochs mean), z-scored over the session
- *   1. HR variability: log(SD of HR over ±10 epochs + 0.3), z-scored over the session
- *   2. Wrist movement: log(mean per-second gravity change over ±2 epochs + 0.002)
- *   3. HR against its local baseline: (HR − median over ±60 epochs) / session HR SD
- * Diagonal Gaussian emissions per class, a prior per fifth of the night (deep early, REM late),
- * a hidden-Markov transition matrix decoded with Viterbi, and class offsets so the stage shares
- * match the dataset's. Leave-one-night-out on the dataset: 61 % epoch agreement, Cohen's κ 0.38;
- * deep recall 47 %, REM 55 % (the previous rule set: 52 %, κ 0.14, deep 3 %, REM 29 %). R-R is
- * not used: the dataset has none.
+ * Stage model: a softmax over 20 per-epoch features, smoothed by a hidden-Markov transition matrix
+ * (Viterbi). Classes: wake, light (N1+N2), deep (N3), REM. Fitted with our own code and features on
+ * two open datasets of Apple Watch HR + accelerometer recordings, both on PhysioNet under the Open
+ * Data Commons Attribution License 1.0 (attribution: cite the dataset):
+ *   - "sleep-accel", Walch et al., Sleep 2019: 31 nights scored from polysomnography (PSG);
+ *   - "bidsleep", Song et al., PhysioNet 2026 / IEEE TBME 2026: one night from each of 24 of its 47
+ *     healthy adults, scored by a sleep expert from a Dreem 2 EEG headband (not full PSG).
+ * Features (HR is the epoch mean of the 1 Hz stream; R-R is not used: neither dataset has it):
+ *   HR level, relative to a rolling baseline so a slow drift (alcohol, a late fever) doesn't read
+ *   as a stage: HR (±5 epochs) − median over ±30 min / − median over ±1 h / − minimum over ±30 min,
+ *   HR (±20 epochs) − median over ±30 min, percentile among ±1 h, and the 10- vs 30-min HR trend
+ *   (all over the residual SD); HR variability: log SD of HR over ±3, ±10 and ±30 epochs and of HR
+ *   around its 10-epoch trend (z-scored over the session); wrist movement: log mean gravity change
+ *   over ±2 and ±10 epochs, share of moving epochs, stillness, log time since / until the last
+ *   movement; night position: fraction and hours elapsed (and their squares).
+ * Stage shares are calibrated, on purpose, to WHOOP-like levels rather than to PSG: the class
+ * offsets are set so that, inside the session, the PSG nights come out at wake 9 / light 52 /
+ * deep 20 / REM 19 %. Deep sleep is ~22 % of sleep, as in the headband labels (23–25 %) and WHOOP's
+ * reports (~21–24 %), where PSG N3 is ~15 %; REM stays near PSG's level.
+ * Scores: leave-one-subject-out on the 31 PSG nights (each night scored by a model fitted without
+ * its subject; the headband nights stay in training), over every scored epoch of the recording
+ * (epochs outside the detected session count as wake): 61.4 % agreement, Cohen's κ 0.42; recall
+ * wake 65 / light 63 / deep 68 / REM 51 %, precision 35 / 74 / 51 / 64 %. Calibrated to the PSG
+ * shares instead, the same model scores 63.4 %, κ 0.43 (deep recall 56 %, precision 60 %): the
+ * WHOOP-like deep share costs ~0.01 κ and labels some PSG light sleep as deep. The previous model
+ * (diagonal Gaussians over 4 session-z-scored features, same protocol): 59.3 %, κ 0.36, deep
+ * recall 43 %, REM 53 %; per night, κ +0.05 ± 0.02 (better on 22 of 31 nights). On the headband
+ * nights (8-fold by subject): κ 0.40 against 0.32 for the previous model. Literature reference:
+ * WHOOP's own 4-stage κ 0.47 against PSG (Miller et al. 2020).
  */
 const STAGES: Stage[] = ['wake', 'light', 'deep', 'rem'];
+/** Standardized features are clipped to ±4 SD: a linear model must not extrapolate past its data. */
+const CLIP = 4;
 const MODEL = {
-  /** Per-class log offset, tuned so the stage shares match the dataset's (wake, light, deep, REM). */
-  bias: [0.592, -0.22, 0.063, 0.427],
-  mu: [
-    [0.362, 0.768, -4.228, 0.564],
-    [-0.278, -0.107, -5.331, -0.081],
-    [0.125, -0.773, -5.438, 0.056],
-    [0.494, 0.474, -5.32, 0.341],
-  ],
-  va: [
-    [2.005, 0.986, 1.686, 1.268],
-    [0.767, 0.933, 0.559, 0.273],
-    [0.768, 0.863, 0.325, 0.124],
-    [0.864, 0.406, 0.55, 0.457],
-  ],
-  /** P(stage) per fifth of the session. */
-  prior: [
-    [0.17, 0.499, 0.298, 0.032],
-    [0.046, 0.537, 0.23, 0.187],
-    [0.049, 0.611, 0.096, 0.244],
-    [0.059, 0.599, 0.061, 0.28],
-    [0.079, 0.556, 0.024, 0.34],
+  /** Feature standardization (training mean and SD). */
+  mean: [0.1279, 0.0918, 1.7711, 0.1268, 0.496, -0.0014, -0.0064, -0.0069, -0.0044, -0.0076, -5.1738, -4.9234, 0.0588, 0.9663, 2.7528, 2.7495, 0.4984, 0.3301, 3.3655, 1.5709],
+  sd: [0.9965, 1.0018, 1.4155, 0.6193, 0.2811, 0.6565, 0.9954, 0.9943, 0.9927, 0.995, 0.8979, 0.7785, 0.0817, 0.0766, 1.2685, 1.2615, 0.2859, 0.2943, 2.0935, 1.589],
+  /** Softmax weights per class (wake, light, deep, REM); last column: intercept with offsets folded in. */
+  w: [
+    [0.2615, -0.1559, -0.0729, 0.0786, -0.0492, -0.0276, 0.1373, -0.1015, 0.219, 0.047, -0.2609, 0.2111, 0.3872, -0.3838, -0.6161, 0.1783, -1.4223, 1.4155, -1.0908, 0.9572, 0.8516],
+    [0.2032, -0.1918, -0.1374, -0.028, -0.1707, -0.1211, -0.1053, 0.0329, 0.0019, 0.0614, 0.1035, -0.0452, 0.0407, 0.1524, -0.2084, 0.2787, -0.1314, -0.074, 0.6161, -0.1273, 2.1557],
+    [0.4559, -0.5009, 0.286, -0.1572, -0.1343, 0.0167, -0.4299, -0.303, -0.2646, -0.0922, 0.3516, 0.0626, -0.2401, 0.1218, 0.7976, -0.3481, 0.5396, -0.5935, -0.2182, -0.5634, 0.7719],
+    [-0.7858, 0.736, -0.033, 0.0925, 0.3335, 0.1365, 0.3924, 0.3698, 0.0642, -0.0095, -0.2037, -0.2306, -0.2154, 0.1427, -0.0688, -0.1148, 0.8042, -0.5674, 0.6627, -0.1937, 0.9849],
   ],
   /** P(next epoch's stage | this epoch's stage). */
   trans: [
-    [0.7634, 0.2185, 0.0005, 0.0176],
-    [0.0241, 0.9488, 0.0122, 0.0148],
-    [0.013, 0.0357, 0.951, 0.0003],
-    [0.0129, 0.0295, 0.0002, 0.9574],
+    [0.8345, 0.153, 0.0028, 0.0097],
+    [0.0197, 0.9499, 0.013, 0.0174],
+    [0.0088, 0.0284, 0.9603, 0.0024],
+    [0.0073, 0.0325, 0.0009, 0.9592],
   ],
 };
 
-/** Statistic of the valid (non-NaN) values of xs in [i − half, i + half]. */
-function rolling(xs: number[], half: number, f: (v: number[]) => number): number[] {
+/** Mean (or population SD) of the valid values of xs in [i − h, i + h] (prefix sums: O(n)). */
+function rollStat(xs: number[], h: number, sd = false): number[] {
+  const n = xs.length;
+  const s = new Float64Array(n + 1);
+  const q = new Float64Array(n + 1);
+  const c = new Float64Array(n + 1);
+  for (let i = 0; i < n; i++) {
+    const ok = !Number.isNaN(xs[i]);
+    s[i + 1] = s[i] + (ok ? xs[i] : 0);
+    q[i + 1] = q[i] + (ok ? xs[i] * xs[i] : 0);
+    c[i + 1] = c[i] + (ok ? 1 : 0);
+  }
   return xs.map((_, i) => {
-    const v: number[] = [];
-    for (let j = Math.max(0, i - half); j <= Math.min(xs.length - 1, i + half); j++) if (!Number.isNaN(xs[j])) v.push(xs[j]);
-    return v.length ? f(v) : NaN;
+    const a = Math.max(0, i - h);
+    const b = Math.min(n, i + h + 1);
+    const k = c[b] - c[a];
+    if (!k) return NaN;
+    const m = (s[b] - s[a]) / k;
+    return sd ? Math.sqrt(Math.max(0, (q[b] - q[a]) / k - m * m)) : m;
   });
 }
+/** Lowest index of a sorted array whose value is ≥ x. */
+function lowerBound(v: number[], x: number): number {
+  let lo = 0;
+  let hi = v.length;
+  while (lo < hi) {
+    const m = (lo + hi) >> 1;
+    if (v[m] < x) lo = m + 1;
+    else hi = m;
+  }
+  return lo;
+}
+/** Sorted valid values of xs in a window sliding over [i − h, i + h]: f(window, i) per epoch. */
+function rollSorted(xs: number[], h: number, f: (win: number[], i: number) => number): number[] {
+  const win: number[] = [];
+  const add = (v: number) => !Number.isNaN(v) && win.splice(lowerBound(win, v), 0, v);
+  const drop = (v: number) => !Number.isNaN(v) && win.splice(lowerBound(win, v), 1);
+  for (let j = 0; j < Math.min(h, xs.length); j++) add(xs[j]);
+  return xs.map((_, i) => {
+    if (i + h < xs.length) add(xs[i + h]);
+    if (i - h - 1 >= 0) drop(xs[i - h - 1]);
+    return win.length ? f(win, i) : NaN;
+  });
+}
+const validOf = (xs: number[]) => xs.filter((v) => !Number.isNaN(v));
 const avg = (v: number[]) => v.reduce((a, b) => a + b, 0) / v.length;
 const popSd = (v: number[]) => {
   const m = avg(v);
   return Math.sqrt(avg(v.map((x) => (x - m) ** 2)));
 };
+const zScore = (xs: number[]) => {
+  const v = validOf(xs);
+  if (!v.length) return xs.map(() => NaN);
+  const m = avg(v);
+  const s = popSd(v) || 1;
+  return xs.map((x) => (x - m) / s);
+};
+
+/** Per-epoch stage features of one session (see the model comment); NaN where undefined. */
+export function stageFeatures(ep: Epoch[]): number[][] {
+  const n = ep.length;
+  const hr = ep.map((e) => e.hr);
+  const move = ep.map((e) => e.move);
+  const hr5 = rollStat(hr, 5);
+  const hr20 = rollStat(hr, 20);
+  const hr60 = rollStat(hr, 60);
+  const trend = rollStat(hr, 10);
+  const median = (w: number[]) => w[w.length >> 1];
+  const base30 = rollSorted(hr5, 60, median);
+  const base60 = rollSorted(hr5, 120, median);
+  const r30 = hr5.map((h, i) => h - base30[i]);
+  const r60 = hr5.map((h, i) => h - base60[i]);
+  const rs30 = Math.max(1, popSd(validOf(r30)));
+  const rs60 = Math.max(1, popSd(validOf(r60)));
+  const min30 = rollSorted(hr5, 60, (w) => w[0]);
+  const rank60 = rollSorted(hr5, 120, (w, i) => (Number.isNaN(hr5[i]) ? NaN : lowerBound(w, hr5[i]) / w.length));
+  const logSd = (xs: number[], h: number) => zScore(rollStat(xs, h, true).map((v) => Math.log(v + 0.3)));
+  const sd3 = logSd(hr, 3);
+  const sd10 = logSd(hr, 10);
+  const sd30 = logSd(hr, 30);
+  const resid = logSd(
+    hr.map((h, i) => h - trend[i]),
+    5,
+  );
+  const logMove = (v: number) => Math.log((Number.isNaN(v) ? 0 : v) + 0.002);
+  const mv2 = rollStat(move, 2);
+  const mv10 = rollStat(move, 10);
+  const moved = move.map((m) => (m > 0.02 ? 1 : 0)); // NaN compares false
+  const movedShare = rollStat(moved, 10);
+  const still2 = rollStat(
+    ep.map((e) => e.still),
+    2,
+  );
+  const since = new Array<number>(n);
+  const until = new Array<number>(n);
+  for (let i = 0, last = -1000; i < n; i++) {
+    if (moved[i]) last = i;
+    since[i] = Math.log1p(Math.min(120, i - last));
+  }
+  for (let i = n - 1, last = n + 1000; i >= 0; i--) {
+    if (moved[i]) last = i;
+    until[i] = Math.log1p(Math.min(120, last - i));
+  }
+  return ep.map((_, i) => {
+    const pos = n > 1 ? i / (n - 1) : 0;
+    const hours = (i * EPOCH) / 3600;
+    return [
+      r30[i] / rs30,
+      r60[i] / rs60,
+      (hr5[i] - min30[i]) / rs30,
+      (hr20[i] - base30[i]) / rs30,
+      rank60[i],
+      (hr20[i] - hr60[i]) / rs30,
+      sd3[i],
+      sd10[i],
+      sd30[i],
+      resid[i],
+      logMove(mv2[i]),
+      logMove(mv10[i]),
+      movedShare[i],
+      Number.isNaN(still2[i]) ? 1 : still2[i],
+      since[i],
+      until[i],
+      pos,
+      pos * pos,
+      hours,
+      Math.min(hours, 9) ** 2 / 10,
+    ];
+  });
+}
 
 export function stageEpochs(ep: Epoch[]): Stage[] {
   const n = ep.length;
   if (n === 0) return [];
-  const hr = ep.map((e) => e.hr);
-  const hr5 = rolling(hr, 5, avg);
-  const lsd = rolling(hr, 10, popSd).map((v) => Math.log(v + 0.3));
-  const mv = rolling(
-    ep.map((e) => e.move),
-    2,
-    avg,
-  );
-  const local = rolling(hr5, 60, (v) => v.slice().sort((a, b) => a - b)[v.length >> 1]);
-  const ok = (xs: number[]) => xs.filter((v) => !Number.isNaN(v));
-  const m1 = ok(hr5).length ? avg(ok(hr5)) : NaN;
-  const s1 = ok(hr5).length ? popSd(ok(hr5)) || 1 : 1;
-  const m2 = ok(lsd).length ? avg(ok(lsd)) : NaN;
-  const s2 = ok(lsd).length ? popSd(ok(lsd)) || 1 : 1;
-
+  const feats = stageFeatures(ep);
+  const F = MODEL.mean.length;
+  // Emission score per class: the softmax logit (the log-sum-exp is common to the classes, so
+  // Viterbi doesn't need it); `w[F]` holds the intercept, the class-prior and share offsets folded in.
   const ll = ep.map((e, i) => {
     if (!e.hasData) return STAGES.map((st) => (st === 'wake' ? 0 : -Infinity));
-    const f = [(hr5[i] - m1) / s1, (lsd[i] - m2) / s2, Math.log((Number.isNaN(mv[i]) ? 0 : mv[i]) + 0.002), (hr5[i] - local[i]) / s1];
-    const bin = Math.min(4, Math.floor((i / Math.max(1, n - 1)) * 5));
-    return STAGES.map((_, c) => {
-      let sc = Math.log(MODEL.prior[bin][c]) + MODEL.bias[c];
-      f.forEach((v, j) => {
-        if (Number.isNaN(v)) return;
-        const va = MODEL.va[c][j];
-        sc += -0.5 * Math.log(va) - (v - MODEL.mu[c][j]) ** 2 / (2 * va);
-      });
-      return sc;
+    const z = feats[i].map((v, j) => (Number.isNaN(v) ? 0 : Math.max(-CLIP, Math.min(CLIP, (v - MODEL.mean[j]) / MODEL.sd[j]))));
+    return MODEL.w.map((w) => {
+      let a = w[F];
+      for (let j = 0; j < F; j++) a += w[j] * z[j];
+      return a;
     });
   });
 
@@ -265,16 +373,76 @@ function toSegments(ep: Epoch[], stages: Stage[]): StageSegment[] {
   return segs;
 }
 
-/** Lowest sustained HR: minimum of 5-min bin means (bins need ≥ 60 % coverage). */
-export function restingHrOf(hr: HRSample[], from: number, to: number): number | null {
+/**
+ * Resting HR as WHOOP describes it: a dynamic average of the HR during deep (slow-wave) sleep,
+ * weighted toward the night's last deep period. 1-min bins inside deep segments (≥ 60 % covered);
+ * a bin weighs 1 + late × its position in the night (0 at the start, 1 at the end), times `last`
+ * inside the last deep period (the last deep segment of ≥ 5 min); bins outside the interquartile
+ * fences (motion, a swallowed artefact) are dropped.
+ */
+export const RHR_WEIGHTING = {
+  binS: 60,
+  minCover: 0.6,
+  /** A bin at the night's end weighs 1 + late (3×) one at its start, linearly in between. */
+  late: 2,
+  /** Bins inside the last deep period weigh this many times more. */
+  last: 2,
+  /** Shortest deep segment that counts as the last deep period, s. */
+  minLastS: 300,
+  /** Fewer deep bins than this (10 min): no deep-sleep RHR, the fallback applies. */
+  minBins: 10,
+  fence: 1.5,
+  /**
+   * At most this many bpm above the night's lowest sustained HR (ours): when all the deep sleep sits
+   * early at a raised HR (after alcohol, say), the deep-sleep average alone would read a resting HR
+   * far above anything the night actually settled at.
+   */
+  maxAboveFloor: 8,
+} as const;
+
+/**
+ * Resting HR of a sleep over [from, to): the deep-sleep weighted average (RHR_WEIGHTING) when `segs`
+ * carry enough deep sleep, else the lowest sustained HR (minimum of 5-min bin means, bins ≥ 60 %
+ * covered): naps, nights without deep sleep or with too little HR in it. The deep-sleep value is
+ * capped at that lowest HR + RHR_WEIGHTING.maxAboveFloor.
+ */
+export function restingHrOf(hr: HRSample[], from: number, to: number, segs?: StageSegment[]): number | null {
   let best: number | null = null;
   for (let t = from; t + 300 <= to; t += 300) {
     const bin = window(hr, t, t + 300);
     if (bin.length < 180) continue;
-    const m = mean(bin.map((s) => s.bpm))!;
+    const m = mean(bin.map((x) => x.bpm))!;
     if (best === null || m < best) best = m;
   }
-  return best === null ? null : Math.round(best);
+  const floor = best === null ? null : Math.round(best);
+  const deep = (segs ?? []).filter((s) => s.stage === 'deep' && s.end > from && s.start < to);
+  if (deep.length) {
+    const W = RHR_WEIGHTING;
+    const lastDeep = [...deep].reverse().find((d) => d.end - d.start >= W.minLastS) ?? deep[deep.length - 1];
+    const span = Math.max(1, to - from);
+    const bins: { v: number; w: number }[] = [];
+    for (const d of deep) {
+      for (let t = Math.max(from, d.start); t + W.binS <= Math.min(to, d.end); t += W.binS) {
+        const bin = window(hr, t, t + W.binS);
+        if (bin.length < W.minCover * W.binS) continue;
+        const position = (t + W.binS / 2 - from) / span;
+        bins.push({ v: mean(bin.map((x) => x.bpm))!, w: (1 + W.late * position) * (d === lastDeep ? W.last : 1) });
+      }
+    }
+    if (bins.length >= W.minBins) {
+      const vs = bins.map((b) => b.v);
+      const q1 = percentile(vs, 25)!;
+      const q3 = percentile(vs, 75)!;
+      const fence = W.fence * Math.max(1, q3 - q1);
+      const kept = bins.filter((b) => b.v >= q1 - fence && b.v <= q3 + fence);
+      const w = kept.reduce((a, b) => a + b.w, 0);
+      if (w > 0) {
+        const v = Math.round(kept.reduce((a, b) => a + b.v * b.w, 0) / w);
+        return floor === null ? v : Math.min(v, floor + W.maxAboveFloor);
+      }
+    }
+  }
+  return floor;
 }
 
 /**
@@ -360,7 +528,8 @@ function summarize(sub: Epoch[], stages: Stage[], hr: HRSample[], rr: RRSample[]
     awake,
     efficiency: inBed > 0 ? asleep / inBed : 0,
     disturbances: interior.filter((s) => s.stage === 'wake').length,
-    restingHr: restingHrOf(window(hr, start, end), start, end),
+    // Naps keep the lowest-bin RHR: little or no deep sleep, and nap plausibility compares it with the night's.
+    restingHr: restingHrOf(window(hr, start, end), start, end, isNap ? undefined : segs),
     hrv: sessionHrv(window(rr, start, end), segs),
     stages: segs,
     isNap,

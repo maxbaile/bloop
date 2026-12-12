@@ -139,6 +139,10 @@ export default function More() {
           <Text style={{ color: C.text3, fontSize: 12, lineHeight: 17 }}>
             Protocole Bluetooth documenté par la communauté open source (my-whoop, goose, NOOP).
           </Text>
+          <Text style={{ color: C.text3, fontSize: 12, lineHeight: 17 }}>
+            Phases de sommeil : modèle entraîné sur les jeux de données PhysioNet sleep-accel (Walch et al., 2019) et
+            bidsleep (Song et al.), licence ODC-By 1.0.
+          </Text>
         </Tile>
       </Group>
     </Screen>
