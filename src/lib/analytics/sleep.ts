@@ -31,6 +31,9 @@ const EDGE_BLOCK = 10; // epochs (5 min) tested at the session edges
 const AWAKE_HR = 1.12; // edge block HR above 112 % of the sleeping HR (and +7 bpm): awake in bed
 const AWAKE_BPM = 7;
 const AWAKE_SHARE = 0.75; // share of awake blocks in a trimmed edge stretch
+const MAX_STILL_AWAKE = 12; // edge blocks (1 h): a longer, motionless "awake" stretch is sleep at a raised HR
+const MOTIONLESS = 0.95; // block share of still seconds that rules out lying awake (phone, fidgeting)
+const STILL_SHARE = 0.6; // share of motionless blocks that makes a long edge stretch sleep
 const MIN_NAP = 20; // min
 
 export type Epoch = {
@@ -405,6 +408,33 @@ export function trimAwakeEdges(ep: Epoch[], run: Run): Run {
     up++;
     if (up >= AWAKE_SHARE * seen) head = s + EDGE_BLOCK;
   }
-  a = head;
+  // Alcohol, a late meal or a warm room keep the HR up for hours after falling asleep, easing down
+  // through the night (3 drinks: 88–94 bpm for the first three hours, still to the second, against
+  // a night median of 72). Under the HR test alone the whole stretch passed for lying awake and the
+  // night started at 04:45 instead of 01:25. Lying awake for over an hour is not that still: a
+  // longer trimmed stretch made mostly of motionless blocks only loses its moving blocks at the edge.
+  a = keepStillSleep(ep, a, head, 'head');
+  b = keepStillSleep(ep, b, run.b, 'tail');
   return { a, b };
+}
+
+const motionless = (ep: Epoch[], s: number) => {
+  const v = valid(ep.slice(s, s + EDGE_BLOCK).map((e) => e.still));
+  return v.length > 0 && mean(v)! >= MOTIONLESS;
+};
+
+/**
+ * Where the night starts (head) or ends (tail) once the trimmed stretch [lo, hi) is weighed: it stays
+ * trimmed up to MAX_STILL_AWAKE blocks or when mostly moving; otherwise only its moving blocks at
+ * the outer edge are, and the night resumes at the first motionless one.
+ */
+function keepStillSleep(ep: Epoch[], lo: number, hi: number, edge: 'head' | 'tail'): number {
+  const trimmed = edge === 'head' ? hi : lo;
+  const blocks = Math.floor((hi - lo) / EDGE_BLOCK);
+  if (blocks <= MAX_STILL_AWAKE) return trimmed;
+  // Block starts from the outer edge inwards.
+  const starts = Array.from({ length: blocks }, (_, k) => (edge === 'head' ? lo + k * EDGE_BLOCK : hi - (k + 1) * EDGE_BLOCK));
+  const still = starts.filter((s) => motionless(ep, s));
+  if (still.length < STILL_SHARE * blocks) return trimmed;
+  return edge === 'head' ? still[0] : still[0] + EDGE_BLOCK;
 }

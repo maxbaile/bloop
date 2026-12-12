@@ -287,7 +287,7 @@ export function analyzeDay(input: DayInput): DayResult {
     avgHr: bpm.length ? Math.round(mean(bpm)!) : null,
     maxHr: max(bpm),
     zones: zoneSeconds(loadHr, maxHr),
-    baselineStatus: baselineStatus(hrvBaseline?.n ?? 0),
+    baselineStatus: baselineStatus((hrvBaseline?.n ?? 0) + (hrvBaseline && main?.hrv != null ? 1 : 0)),
     nightsOfData,
     awakeRestHr,
     stressRef,
