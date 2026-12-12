@@ -86,6 +86,14 @@ describe('engine on simulated strap data', () => {
     expect(results.slice(5).every((r) => r.metrics.recovery !== null)).toBe(true);
   });
 
+  test('the first Recovery comes on the fourth night, as the countdown says', () => {
+    const fourth = results.findIndex((r) => r.metrics.nightsOfData === 4);
+    expect(fourth).toBeGreaterThan(0);
+    expect(results.slice(0, fourth).every((r) => r.metrics.recovery === null)).toBe(true);
+    expect(results[fourth].metrics.recovery).not.toBeNull();
+    expect(results[fourth].metrics.baselineStatus).toBe('provisional');
+  });
+
   test('workout days strain more than rest days', () => {
     const done = results.slice(0, -1); // today is partial
     const wo = done.filter((r) => r.truth.workout).map((r) => r.metrics.strain!);

@@ -187,3 +187,36 @@ describe('edge trim needs an awake edge', () => {
     expect(trimAwakeEdges(ep, { a: 0, b: ep.length }).b).toBe(70);
   });
 });
+
+describe('a raised sleeping HR is not lying awake', () => {
+  // 5-min blocks of 30-s epochs; `still` is the share of still seconds in the block.
+  const epochs = (blocks: { hr: number; still: number }[]) =>
+    blocks.flatMap((b, k) =>
+      Array.from({ length: 10 }, (_, i) => ({ ts: D + (k * 10 + i) * 30, hasData: true, still: b.still, move: 0.002, hr: b.hr })),
+    );
+  const block = (hr: number, still = 1) => ({ hr, still });
+  // After drinks: 3 h of motionless sleep at 88–94 bpm, then the usual 70s.
+  const raised = Array.from({ length: 36 }, (_, k) => block(94 - k * 0.2));
+  const usual = Array.from({ length: 60 }, () => block(72));
+
+  test('three motionless hours at a raised HR stay in the night', () => {
+    const ep = epochs([...raised, ...usual]);
+    expect(trimAwakeEdges(ep, { a: 0, b: ep.length }).a).toBe(0);
+  });
+
+  test('only the moving blocks at its edge are trimmed', () => {
+    const ep = epochs([block(96, 0.8), ...raised, ...usual]);
+    expect(trimAwakeEdges(ep, { a: 0, b: ep.length }).a).toBe(10);
+  });
+
+  test('a long restless stretch at a raised HR is still awake', () => {
+    const restless = Array.from({ length: 16 }, () => block(90, 0.8));
+    const ep = epochs([...restless, ...usual]);
+    expect(trimAwakeEdges(ep, { a: 0, b: ep.length }).a).toBe(160);
+  });
+
+  test('a short motionless awake stretch is trimmed as before', () => {
+    const ep = epochs([...Array.from({ length: 6 }, () => block(85)), ...usual]);
+    expect(trimAwakeEdges(ep, { a: 0, b: ep.length }).a).toBe(60);
+  });
+});
