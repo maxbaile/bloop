@@ -130,6 +130,11 @@ export function openActivity(w: { day: string; start: number; end: number }) {
   router.push({ pathname: "/activity", params: { day: w.day, start: String(w.start), end: String(w.end) } });
 }
 
+/** Opens the sleep editor on a sleep (by its start), or to add one ending on `day`. */
+export function openSleepEditor(day: string, s?: { start: number }) {
+  router.push({ pathname: "/sleep-edit", params: s ? { day, start: String(s.start) } : { day } });
+}
+
 /** Panel heading; with `trend`, the whole line opens that metric's trend view and ends in a chevron. */
 export function PanelTitle({
   icon,

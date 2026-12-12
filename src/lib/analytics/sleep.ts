@@ -15,7 +15,7 @@
  * especially deep minutes, as estimates.
  */
 import { cleanRR, rmssdOf } from './hrv';
-import { mean, median, medianInt, window } from './stats';
+import { mean, median, medianInt, percentile, window } from './stats';
 import type { GravitySample, HRSample, RRSample, SleepSession, Stage, StageSegment } from './types';
 
 const EPOCH = 30;
@@ -278,11 +278,30 @@ export function restingHrOf(hr: HRSample[], from: number, to: number): number | 
 }
 
 /**
- * Median RMSSD over 5-min tumbling windows of asleep time. Windows run over continuous sleep, across
- * light/deep/REM boundaries (staging is heuristic; it shouldn't decide which windows count), and
- * need 60 real successive pairs.
+ * Nightly HRV as WHOOP describes it (WHOOP support, community thread "HRV extreme spikes"): RMSSD in
+ * 5-min windows stepped every 30 s across the sleep, wake periods removed, then a weighted average
+ * that favours slow-wave (deep) sleep and the later part of the night. WHOOP publishes the method,
+ * not the weights: HRV_WEIGHTING is ours. A window needs 60 real successive pairs; windows outside
+ * Tukey's fences (1.5 × IQR) of the night's windows are dropped first, so a few noisy ones (missed
+ * beats, a movement) don't pull the average. The fences are taken on log RMSSD (HRV is log-normal)
+ * with the spread counted as at least a factor 2: deep-sleep windows, often twice the light ones,
+ * must never be fenced out of a night that is mostly light sleep.
  */
-function sessionHrv(rr: RRSample[], segs: StageSegment[]): number | null {
+export const HRV_WEIGHTING = {
+  windowS: 300,
+  stepS: 30,
+  minPairs: 60,
+  /** A window all in deep sleep weighs 1 + deep (3×) a window without any. */
+  deep: 2,
+  /** The night's last window weighs 1 + late (2×) its first, linearly in between. */
+  late: 1,
+  fence: 1.5,
+  /** Smallest interquartile spread of log RMSSD the fences use. */
+  minLogIqr: Math.LN2,
+} as const;
+
+export function sessionHrv(rr: RRSample[], segs: StageSegment[]): number | null {
+  if (!segs.length) return null;
   const spans: [number, number][] = [];
   for (const s of segs) {
     if (s.stage === 'wake') continue;
@@ -290,16 +309,82 @@ function sessionHrv(rr: RRSample[], segs: StageSegment[]): number | null {
     if (last && s.start <= last[1]) last[1] = Math.max(last[1], s.end);
     else spans.push([s.start, s.end]);
   }
-  const vals: number[] = [];
+  const deep = segs.filter((s) => s.stage === 'deep');
+  const first = segs[0].start;
+  const night = Math.max(1, segs[segs.length - 1].end - first);
+  const { windowS, stepS, minPairs } = HRV_WEIGHTING;
+  const vals: { v: number; w: number }[] = [];
   for (const [from, to] of spans) {
-    for (let t = from; t + 300 <= to; t += 300) {
-      const r = rmssdOf(cleanRR(window(rr, t, t + 300)));
-      if (r.pairs >= 60) vals.push(r.value!);
+    for (let t = from; t + windowS <= to; t += stepS) {
+      const r = rmssdOf(cleanRR(window(rr, t, t + windowS)));
+      if (r.pairs < minPairs) continue;
+      let inDeep = 0;
+      for (const d of deep) inDeep += Math.max(0, Math.min(d.end, t + windowS) - Math.max(d.start, t));
+      const position = (t + windowS / 2 - first) / night;
+      vals.push({
+        v: r.value!,
+        w: (1 + HRV_WEIGHTING.deep * (inDeep / windowS)) * (1 + HRV_WEIGHTING.late * position),
+      });
     }
   }
   if (vals.length === 0) return null;
-  // Median of windows resists a few noisy ones.
-  return Math.round(median(vals)!);
+  // RMSSD under 1 ms (constant R-R) is floored so its log stays finite.
+  const logs = vals.map((x) => Math.log(Math.max(1, x.v)));
+  const q1 = percentile(logs, 25)!;
+  const q3 = percentile(logs, 75)!;
+  const fence = HRV_WEIGHTING.fence * Math.max(HRV_WEIGHTING.minLogIqr, q3 - q1);
+  const kept = vals.filter((_, i) => logs[i] >= q1 - fence && logs[i] <= q3 + fence);
+  const w = kept.reduce((a, x) => a + x.w, 0);
+  if (!(w > 0)) return null;
+  return Math.round(kept.reduce((a, x) => a + x.v * x.w, 0) / w);
+}
+
+/** A session over the epochs `sub` (non-empty) from the streams over its span. */
+function summarize(sub: Epoch[], stages: Stage[], hr: HRSample[], rr: RRSample[], isNap: boolean): SleepSession {
+  const start = sub[0].ts;
+  const end = sub[sub.length - 1].ts + EPOCH;
+  const segs = toSegments(sub, stages);
+  const minsOf = (st: Stage) => (stages.filter((s) => s === st).length * EPOCH) / 60;
+  const awake = minsOf('wake');
+  const inBed = (end - start) / 60;
+  const asleep = inBed - awake;
+  const interior = segs.slice(1, -1);
+  return {
+    start,
+    end,
+    inBed,
+    asleep,
+    light: minsOf('light'),
+    deep: minsOf('deep'),
+    rem: minsOf('rem'),
+    awake,
+    efficiency: inBed > 0 ? asleep / inBed : 0,
+    disturbances: interior.filter((s) => s.stage === 'wake').length,
+    restingHr: restingHrOf(window(hr, start, end), start, end),
+    hrv: sessionHrv(window(rr, start, end), segs),
+    stages: segs,
+    isNap,
+  };
+}
+
+/**
+ * A sleep over bounds the user set (sleep-edits.ts): no detection, edge trimming or HR checks, the
+ * user's bounds win. Stages, HRV and resting HR from the streams over [start, end); epochs without
+ * any data count as light sleep (the user says they slept; the strap can't say how). `isNap` null:
+ * by duration, as detection.
+ */
+export function sessionFromSpan(
+  start: number,
+  end: number,
+  hr: HRSample[],
+  rr: RRSample[],
+  grav: GravitySample[],
+  isNap: boolean | null = null,
+): SleepSession | null {
+  const sub = buildEpochs(start, end, window(hr, start, end), window(grav, start, end));
+  if (sub.length === 0) return null;
+  const stages = stageEpochs(sub).map((st, i) => (sub[i].hasData ? st : 'light'));
+  return summarize(sub, stages, hr, rr, isNap ?? (sub.length * EPOCH) / 60 < MIN_NIGHT);
 }
 
 export function detectSleep(
@@ -326,32 +411,7 @@ export function detectSleep(
     if (runHr.length < MIN_HR_COVERAGE * sub.length) continue;
     if (dayMedianHr !== null && runHr.length >= 10 && mean(runHr)! > 1.05 * dayMedianHr) continue;
 
-    const start = sub[0].ts;
-    const end = sub[sub.length - 1].ts + EPOCH;
-    const stages = stageEpochs(sub);
-    const segs = toSegments(sub, stages);
-
-    const minsOf = (st: Stage) => (stages.filter((s) => s === st).length * EPOCH) / 60;
-    const awake = minsOf('wake');
-    const inBed = (end - start) / 60;
-    const asleep = inBed - awake;
-    const interior = segs.slice(1, -1);
-    sessions.push({
-      start,
-      end,
-      inBed,
-      asleep,
-      light: minsOf('light'),
-      deep: minsOf('deep'),
-      rem: minsOf('rem'),
-      awake,
-      efficiency: inBed > 0 ? asleep / inBed : 0,
-      disturbances: interior.filter((s) => s.stage === 'wake').length,
-      restingHr: restingHrOf(window(hr, start, end), start, end),
-      hrv: sessionHrv(window(rr, start, end), segs),
-      stages: segs,
-      isNap: minutes < MIN_NIGHT,
-    });
+    sessions.push(summarize(sub, stageEpochs(sub), hr, rr, minutes < MIN_NIGHT));
   }
   return sessions;
 }

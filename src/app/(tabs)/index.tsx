@@ -7,7 +7,7 @@ import { GestureDetector, usePanGesture } from 'react-native-gesture-handler';
 import Animated, { cancelAnimation, Easing, useAnimatedStyle, useSharedValue, withRepeat, withTiming } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { caps, openActivity, openTrend, Trend } from '@/components/panel';
+import { caps, openActivity, openSleepEditor, openTrend, Trend } from '@/components/panel';
 import { Ring } from '@/components/ring';
 import { StrainRecoveryChart } from '@/components/strain-recovery-chart';
 import { STRESS_COLOR, STRESS_LABEL } from '@/components/stress';
@@ -21,8 +21,10 @@ import { useUsual } from '@/hooks/use-usual';
 import { unconfirmed, workoutIcon, workoutName } from '@/lib/analytics/activity-view';
 import { clockMinutes, clockOf, lastStress, outlook, tonight, type Tonight } from '@/lib/analytics/home-view';
 import { strainTarget } from '@/lib/analytics/recovery';
+import { SLEEP_GOALS } from '@/lib/analytics/sleep-score';
 import { STRESS_BUCKET_S, stressLevel } from '@/lib/analytics/stress';
 import { addDays, ago, clock, dayBounds, dayTitle, hhmm, shortDay, todayKey } from '@/lib/dates';
+import { alarmMode } from '@/lib/alarm';
 import { strap } from '@/lib/ble/client';
 import { useApp } from '@/lib/store';
 import { C, R, recoveryColor, S } from '@/theme';
@@ -69,11 +71,16 @@ export default function Home() {
   const target = strainTarget(m?.recovery ?? null);
   const nowMin = clockMinutes(now);
   const wake = alarm.enabled ? alarm.hour * 60 + alarm.minute : (habits?.wake ?? 7 * 60);
-  const plan: Tonight | null = isToday ? tonight(profile, m, wake, habits?.efficiency ?? null, nowMin) : null;
+  // Naps since this morning's sleep lower tonight's need.
+  const napsSince = (data?.naps ?? []).filter((n) => !data?.sleep || n.end > data.sleep.end).reduce((t, n) => t + n.asleep, 0);
+  const plan: Tonight | null = isToday
+    ? tonight(profile, m, wake, habits?.efficiency ?? null, nowMin, alarm.goal ?? 'peak', napsSince)
+    : null;
+  const how = alarmMode(alarm);
   const evening = !isToday || nowMin >= 18 * 60;
 
   return (
-    <Screen glow={C.pageTop} bg={C.page} overlay={<AddButton />}>
+    <Screen glow={C.pageTop} bg={C.page} overlay={<AddButton day={day} />}>
       <Header day={day} onPrev={() => go(-1)} onNext={isToday ? undefined : () => go(1)} />
 
       <GestureDetector gesture={swipe}>
@@ -128,7 +135,12 @@ export default function Home() {
 
       <Activities data={data} onSleep={() => open('/sleep')} />
 
-      {plan && <TonightTile plan={plan} alarm={alarm.enabled ? (alarm.window ? `Fenêtre ${alarm.window} min` : 'Heure exacte') : null} />}
+      {plan && (
+        <TonightTile
+          plan={plan}
+          alarm={alarm.enabled ? (how === 'goal' ? 'Objectif atteint' : how === 'smart' ? `Fenêtre ${alarm.window} min` : 'Heure exacte') : null}
+        />
+      )}
 
       <JournalTile answered={data?.journal ?? 0} total={data?.journalTotal ?? 0} onPress={() => open('/journal/log')} />
 
@@ -438,10 +450,11 @@ function StressTile({ day, stress, onPress }: { day: string; stress: Parameters<
   );
 }
 
-function AddButton() {
+function AddButton({ day }: { day: string }) {
   const insets = useSafeAreaInsets();
   const actions: { label: string; run: () => void }[] = [
     { label: 'Remplir le journal', run: () => router.push('/journal/log') },
+    { label: 'Ajouter un sommeil / une sieste', run: () => openSleepEditor(day) },
     { label: 'Régler le réveil', run: () => router.push('/alarm') },
     { label: 'Respiration guidée', run: () => router.push('/breathe') },
     { label: 'Fréquence cardiaque en direct', run: () => router.push('/live') },
@@ -513,11 +526,53 @@ function Activities({ data, onSleep }: { data: ReturnType<typeof useDay>['data']
     start: number;
     end: number;
     onPress?: () => void;
+    /** Long press: WHOOP's "Modifier" on a sleep. */
+    onLongPress?: () => void;
   }[] = [];
+  const day = data?.day ?? '';
+  // A sleep opens its screen; holding it offers to edit it there or here. A nap opens its editor.
+  const sleepMenu = (s: { start: number }) => () => {
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+    const actions: { label: string; run: () => void }[] = [
+      { label: 'Voir le sommeil', run: onSleep },
+      { label: 'Modifier les horaires', run: () => openSleepEditor(day, s) },
+    ];
+    if (Platform.OS === 'ios') {
+      ActionSheetIOS.showActionSheetWithOptions(
+        { options: [...actions.map((a) => a.label), 'Annuler'], cancelButtonIndex: actions.length },
+        (i) => actions[i]?.run(),
+      );
+    } else {
+      Alert.alert('Sommeil', undefined, [...actions.map((a) => ({ text: a.label, onPress: a.run })), { text: 'Annuler', style: 'cancel' as const }]);
+    }
+  };
   if (data?.sleep)
-    rows.push({ key: 's', chip: '#6C8DAA', color: C.sleep, icon: 'moon.fill', value: hhmm(data.sleep.asleep), title: 'Sommeil', start: data.sleep.start, end: data.sleep.end, onPress: onSleep });
+    rows.push({
+      key: 's',
+      chip: '#6C8DAA',
+      color: C.sleep,
+      icon: 'moon.fill',
+      value: hhmm(data.sleep.asleep),
+      title: 'Sommeil',
+      hint: data.sleep.edited ? 'Modifié' : undefined,
+      start: data.sleep.start,
+      end: data.sleep.end,
+      onPress: onSleep,
+      onLongPress: sleepMenu(data.sleep),
+    });
   data?.naps.forEach((n) =>
-    rows.push({ key: `n${n.start}`, chip: '#6C8DAA', color: C.sleep, icon: 'moon.zzz.fill', value: hhmm(n.asleep), title: 'Sieste', start: n.start, end: n.end }),
+    rows.push({
+      key: `n${n.start}`,
+      chip: '#6C8DAA',
+      color: C.sleep,
+      icon: 'moon.zzz.fill',
+      value: hhmm(n.asleep),
+      title: 'Sieste',
+      hint: n.edited ? 'Modifiée' : undefined,
+      start: n.start,
+      end: n.end,
+      onPress: () => openSleepEditor(day, n),
+    }),
   );
   data?.workouts.forEach((w) =>
     rows.push({
@@ -545,6 +600,7 @@ function Activities({ data, onSleep }: { data: ReturnType<typeof useDay>['data']
         <Pressable
           key={r.key}
           onPress={r.onPress}
+          onLongPress={r.onLongPress}
           style={({ pressed }) => ({
             flexDirection: 'row',
             alignItems: 'center',
@@ -610,7 +666,11 @@ function TonightTile({ plan, alarm }: { plan: Tonight; alarm: string | null }) {
           )}
         </View>
       </View>
-      <Text style={{ color: C.text3, fontSize: 12, textAlign: 'center' }}>{`Pour dormir ${hhmm(plan.need)}, ton besoin de cette nuit.`}</Text>
+      <Text style={{ color: C.text3, fontSize: 12, textAlign: 'center' }}>
+        {plan.goal === 'peak'
+          ? `Pour dormir ${hhmm(plan.sleep)}, ton besoin de cette nuit.`
+          : `Pour dormir ${hhmm(plan.sleep)}, ${Math.round(SLEEP_GOALS[plan.goal] * 100)} % de ton besoin de cette nuit (${hhmm(plan.need)}).`}
+      </Text>
       <View style={{ height: 44, borderRadius: 10, backgroundColor: 'rgba(255,255,255,0.08)', flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: S.sm }}>
         <Icon name={alarm ? 'pencil' : 'alarm'} size={15} color={C.text} />
         <Text style={[caps(12), { color: C.text }]}>{alarm ? 'Modifier le réveil' : 'Régler le réveil'}</Text>

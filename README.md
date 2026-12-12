@@ -57,7 +57,11 @@ Flux : bracelet → `WhoopBle` (octets base64) → `Reassembler` → `parseFrame
 | Score | Méthode |
 |---|---|
 | Sommeil | Actigraphie (immobilité du vecteur gravité) + confirmation FC ; éveil immobile au lit (FC > 120 % de la FC de sommeil) retiré en début et fin de nuit ; nuit ≥ 3 h, sinon sieste ; une nuit n'est analysée que 15 min après sa fin ; phases par percentiles FC / RMSSD / mouvement |
-| Performance sommeil | Sommeil obtenu ÷ besoin (base + dette + effort de la veille) |
+| Performance sommeil | Comme WHOOP, un composite : heures vs besoin (sommeil de la nuit ÷ besoin) 60 %, régularité 15 %, efficacité 15 %, stress pendant le sommeil 10 % (pondérations de Bloop, non publiées par WHOOP). Optimal ≥ 85 %, suffisant 70–84 % (seuils courants, non confirmés) |
+| Besoin de sommeil | Base (profil ; après 14 nuits, moitié profil, moitié médiane des nuits sans alarme) + effort de la veille + dette − siestes depuis la dernière nuit |
+| Régularité | Même état (endormi / éveillé) à la même heure sur les 4 derniers jours, par tranches de 15 min, siestes comprises (créneaux tous éveillés exclus). Optimal ≥ 90 % |
+| VFC de la nuit | RMSSD sur des fenêtres de 5 min glissant de 30 s sur le sommeil (éveils exclus), moyenne pondérée vers le sommeil profond (×3) et la fin de nuit (×2), fenêtres aberrantes écartées (Tukey sur log RMSSD) |
+| Corrections | Déplacer, ajouter ou supprimer un sommeil : stockées sur des créneaux (table `sleep_edit`), elles priment sur la détection ; la journée est recalculée sur le nouveau créneau |
 | Recovery | z-scores vs ta base 30 j : VFC 60 %, FC repos 20 %, sommeil 15 % → logistique 0–100. Calibrage 4 nuits |
 | Strain | TRIMP d'Edwards sur %FC de réserve (+ activité légère), échelle log 0–21 |
 | Calories | Keytel (2005) à l'effort, Mifflin–St Jeor au repos |
@@ -76,6 +80,10 @@ Flux : bracelet → `WhoopBle` (octets base64) → `Reassembler` → `parseFrame
 L'alarme **du bracelet** (`SET_ALARM_TIME`, corps de 9 octets sur le 4.0) est programmée à l'heure de réveil : elle vibre
 même si le téléphone est loin ou l'app fermée. Sur un vrai bracelet (41.17.4.0), la relecture `GET_ALARM_TIME` renvoie
 l'heure programmée et l'exécution se signale par l'événement 100 (fin de vibration) environ 24 s après.
+
+Trois modes : heure exacte, sommeil léger (ci-dessous) et objectif de sommeil (Pic 100 %, Performance 85 %, Minimum 75 %
+du besoin de la nuit) : dans la fenêtre (30 à 90 min avant), Bloop relit toutes les 5 min le sommeil déjà synchronisé et
+réveille dès l'objectif atteint, en sommeil léger ou au plus tard 10 min après. Mêmes commandes que l'alarme intelligente.
 
 Tant que le téléphone reste connecté, Bloop surveille la FC dans la fenêtre choisie (15 à 45 min avant) : quand la FC
 médiane des 3 dernières minutes dépasse le plancher de la dernière heure de 8 bpm ou 15 % (sommeil léger, paradoxal,

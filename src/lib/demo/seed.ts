@@ -5,7 +5,7 @@
 import { analyzeDay, type DayHistory } from '@/lib/analytics/engine';
 import { window } from '@/lib/analytics/stats';
 import { effectiveMaxHr } from '@/lib/analytics/strain';
-import type { HRSample, Profile } from '@/lib/analytics/types';
+import type { HRSample, Profile, SleepEdit, SleepSession } from '@/lib/analytics/types';
 import { dayKey } from '@/lib/dates';
 import { DEFAULT_TRACKED } from '@/lib/analytics/journal-catalog';
 import {
@@ -13,6 +13,7 @@ import {
   insertStreams,
   kvSet,
   saveDay,
+  saveSleepEdit,
   saveTracked,
   setJournal,
   wipe,
@@ -21,7 +22,16 @@ import {
 
 import { planDays, simulate } from './simulate';
 
-const DAYS = 14;
+/** Three weeks: past 14 nights the sleep need blends in the learned baseline (sleep-need.ts). */
+const DAYS = 21;
+/**
+ * Demo naps and sleep edits, by days before today: two days ago a 45-min nap detection finds (it
+ * lowers the next night's need); yesterday a 15-min doze too short to detect, added by hand around
+ * it; last night's start moved 20 min earlier by hand (in bed before falling asleep).
+ */
+const DEMO_NAP = { daysAgo: 2, hour: 14, minutes: 45 };
+const DEMO_DOZE = { daysAgo: 1, hour: 13.5, minutes: 15, added: [-5, 20] };
+const DEMO_EARLIER_BED_MIN = 20;
 
 /**
  * Demo journal: behaviours loosely tied to the day's Recovery (sign and strength), so the impact
@@ -127,8 +137,26 @@ export async function seedDemo(db: DB, profile: Profile, onProgress?: (done: num
   const now = Math.floor(Date.now() / 1000);
   const plan = planDays(DAYS, new Date());
   await wipe(db);
+  const last = plan.length - 1;
+  const at = (i: number, hour: number) => plan[i].dayStart + Math.round(hour * 3600);
+  plan[last - DEMO_NAP.daysAgo].nap = { start: at(last - DEMO_NAP.daysAgo, DEMO_NAP.hour), minutes: DEMO_NAP.minutes };
+  const doze = at(last - DEMO_DOZE.daysAgo, DEMO_DOZE.hour);
+  plan[last - DEMO_DOZE.daysAgo].nap = { start: doze, minutes: DEMO_DOZE.minutes };
+  const edits: SleepEdit[] = [];
+  // Only once the doze is over (the demo is seeded at any hour).
+  if (doze + DEMO_DOZE.added[1] * 60 <= now)
+    edits.push({
+      kind: 'add',
+      detStart: null,
+      detEnd: null,
+      start: doze + DEMO_DOZE.added[0] * 60,
+      end: doze + DEMO_DOZE.added[1] * 60,
+      nap: true,
+      at: now,
+    });
 
   const history: DayHistory[] = [];
+  const saved: SleepSession[] = [];
   const journalDays: { day: string; recovery: number | null }[] = [];
   const maxHr = effectiveMaxHr(profile);
   let prev: ReturnType<typeof simulate> | null = null;
@@ -149,7 +177,7 @@ export async function seedDemo(db: DB, profile: Profile, onProgress?: (done: num
         }
       : cur;
     prev = cur;
-    const { metrics, sleeps, workouts, dismissed } = analyzeDay({
+    const input = {
       day,
       dayStart: d.dayStart,
       dayEnd: d.dayStart + 86400,
@@ -158,7 +186,26 @@ export async function seedDemo(db: DB, profile: Profile, onProgress?: (done: num
       profile,
       maxHr,
       history,
-    });
+      sleepEdits: edits,
+      recentSleeps: saved.filter((s) => s.end >= d.dayStart - 5 * 86400),
+    };
+    let result = analyzeDay(input);
+    // Last night, moved earlier by hand: run again with the edit, as the app would after it.
+    const night = result.sleeps.find((s) => !s.isNap);
+    if (i === last && night) {
+      edits.push({
+        kind: 'adjust',
+        detStart: night.start,
+        detEnd: night.end,
+        start: night.start - DEMO_EARLIER_BED_MIN * 60,
+        end: night.end,
+        nap: null,
+        at: now,
+      });
+      result = analyzeDay({ ...input, sleepEdits: edits });
+    }
+    const { metrics, sleeps, workouts, dismissed } = result;
+    saved.push(...sleeps);
     await saveDay(db, metrics, sleeps, workouts, dismissed);
     // Today's journal is left for the user to fill.
     if (i < plan.length - 1) journalDays.push({ day, recovery: metrics.recovery });
@@ -171,8 +218,11 @@ export async function seedDemo(db: DB, profile: Profile, onProgress?: (done: num
       sleepNeed: metrics.sleepNeed,
       sleepMinutes: metrics.sleepMinutes,
       awakeRestHr: metrics.awakeRestHr ?? null,
+      mainSleep: metrics.mainSleep ?? null,
+      unconstrained: metrics.unconstrained ?? null,
     });
   }
+  for (const e of edits) await saveSleepEdit(db, e);
   await seedJournal(db, journalDays);
   await kvSet(db, 'seededAt', now);
   onProgress?.(plan.length, plan.length);

@@ -13,7 +13,8 @@
 import { AppState as RNAppState } from 'react-native';
 
 import { WhoopBle, type Channel } from '@modules/whoop-ble';
-import { formatAlarm, goodMomentToWake, wakeToArm } from '@/lib/alarm';
+import { alarmMode, formatAlarm, goalWake, goodMomentToWake, wakeToArm } from '@/lib/alarm';
+import { nightSoFar } from '@/lib/alarm-goal';
 import { anchorLive, RECENT_MAX_AGE_S, RECENT_WINDOW_S, recentHrv } from '@/lib/analytics/hrv';
 import { median } from '@/lib/analytics/stats';
 import type { HRSample, RRSample } from '@/lib/analytics/types';
@@ -52,6 +53,8 @@ type SyncTrigger = 'connect' | 'periodic' | 'strap' | 'foreground' | 'manual';
 const COMMAND_GAP_MS = 250;
 const SMART_WAKE_CHECK_MS = 30_000;
 const NIGHT_HR_S = 70 * 60;
+/** Goal alarm: how often the night so far is read back from the synced streams (s). */
+const GOAL_CHECK_S = 300;
 
 class StrapClient {
   private started = false;
@@ -86,6 +89,11 @@ class StrapClient {
   private due: { at: number; run: () => void }[] = [];
   /** Wake instant already handled by a smart (early) wake; the next arming skips past it. */
   private smartWokeFor = 0;
+  /** Goal alarm: the night so far (banked sleep, need), when it was read, and when the goal was met. */
+  private goalNight: { banked: number | null; need: number | null; for: number } | null = null;
+  private goalReadAt = 0;
+  private goalReading = false;
+  private goalMet: { at: number; for: number } | null = null;
 
   private backfill = new Backfiller({
     persist: async (batch) => {
@@ -287,14 +295,43 @@ class StrapClient {
    */
   private smartWakeTick() {
     const { alarm, alarmArmed, mode } = getState();
-    if (mode !== 'strap' || !alarm.enabled || alarm.window <= 0 || alarmArmed === null || this.smartWokeFor === alarmArmed) return;
+    const how = alarmMode(alarm);
+    if (mode !== 'strap' || !alarm.enabled || how === 'exact' || alarm.window <= 0 || alarmArmed === null || this.smartWokeFor === alarmArmed) return;
     const now = Math.floor(Date.now() / 1000);
     if (now < alarmArmed - alarm.window * 60 || now >= alarmArmed - 120) return;
-    if (!goodMomentToWake(this.nightHr, now)) return;
+    const goodMoment = goodMomentToWake(this.nightHr, now);
+    let why = 'sommeil léger';
+    if (how === 'goal') {
+      // The night so far comes from the synced streams: read again every 5 min, off the beat stream.
+      if (now - this.goalReadAt >= GOAL_CHECK_S && !this.goalReading) {
+        this.goalReading = true;
+        this.goalReadAt = now;
+        openDb('bloop.db')
+          .then((db) => nightSoFar(db, getState().profile, alarmArmed, now))
+          .then((n) => (this.goalNight = { ...n, for: alarmArmed }))
+          .catch((e) => log(`Réveil objectif : nuit illisible (${(e as Error).message})`))
+          .finally(() => (this.goalReading = false));
+      }
+      const night = this.goalNight?.for === alarmArmed ? this.goalNight : null;
+      const d = goalWake({
+        banked: night?.banked ?? null,
+        need: night?.need ?? null,
+        goal: alarm.goal ?? 'peak',
+        goodMoment,
+        metSince: this.goalMet?.for === alarmArmed ? this.goalMet.at : null,
+        now,
+      });
+      if (d.met && this.goalMet?.for !== alarmArmed) {
+        this.goalMet = { at: now, for: alarmArmed };
+        log(`Réveil objectif : objectif de sommeil atteint à ${clockText(now)}`);
+      }
+      if (!d.wake) return;
+      why = 'objectif de sommeil atteint';
+    } else if (!goodMoment) return;
     this.smartWokeFor = alarmArmed;
     const at = now + 20;
     this.earlyAlarmAt = at;
-    log(`Réveil intelligent à ${clockText(now)} (sommeil léger), alarme de ${formatAlarm(alarm)} en secours`);
+    log(`Réveil intelligent à ${clockText(now)} (${why}), alarme de ${formatAlarm(alarm)} en secours`);
     this.storeAlarm(at).catch((e) => log(`Réveil intelligent non programmé : ${(e as Error).message}`));
     // If the early alarm never reports back, the backup must not stay lost.
     this.later(120_000, () => {

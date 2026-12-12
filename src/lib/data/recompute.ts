@@ -3,6 +3,7 @@
  * baselines include every earlier day.
  */
 import { analyzeDay, SLEEP_CONFIRM, type DayHistory } from '@/lib/analytics/engine';
+import { spanOf } from '@/lib/analytics/sleep-edits';
 import { effectiveMaxHr } from '@/lib/analytics/strain';
 import type { DayMetrics, Profile, SleepSession } from '@/lib/analytics/types';
 import { addDays, dayBounds, daysBetween } from '@/lib/dates';
@@ -11,6 +12,7 @@ import {
   loadDays,
   loadLabels,
   loadManualWorkouts,
+  loadSleepEdits,
   loadSleeps,
   loadStreams,
   saveDay,
@@ -35,7 +37,12 @@ const toHistory = (d: DayMetrics): DayHistory => ({
   sleepNeed: d.sleepNeed,
   sleepMinutes: d.sleepMinutes,
   awakeRestHr: d.awakeRestHr ?? null,
+  mainSleep: d.mainSleep ?? null,
+  unconstrained: d.unconstrained ?? null,
 });
+
+/** Days before a day whose sleeps it reads: Sleep Consistency compares 4 days, read noon to noon. */
+const RECENT_SLEEP_DAYS = 4;
 
 export async function recomputeDays(
   db: DB,
@@ -48,7 +55,7 @@ export async function recomputeDays(
   seenAwakeAt: number | null = null,
 ): Promise<void> {
   const keys = daysBetween(fromDay, toDay);
-  const labels = await loadLabels(db);
+  const [labels, edits] = await Promise.all([loadLabels(db), loadSleepEdits(db)]);
   for (let i = 0; i < keys.length; i++) {
     const day = keys[i];
     const [dayStart, dayEnd] = dayBounds(day);
@@ -56,10 +63,16 @@ export async function recomputeDays(
     const manual = await loadManualWorkouts(db, dayStart, dayEnd);
     // A timed session that runs past the night's hour of confirmation is scored to its end.
     const to = Math.min(Math.max(dayEnd + SLEEP_CONFIRM, ...manual.map((m) => m.end)), now);
-    const [streams, saved, alarms] = await Promise.all([
-      loadStreams(db, dayStart - LOOKBACK, to),
+    // A sleep the user set that ends today is rebuilt from its own start, however early.
+    const from = Math.min(
+      dayStart - LOOKBACK,
+      ...edits.map(spanOf).flatMap((sp) => (sp && sp.end >= dayStart && sp.end < dayEnd ? [sp.start] : [])),
+    );
+    const [streams, saved, alarms, recent] = await Promise.all([
+      loadStreams(db, from, to),
       loadSleeps(db, day, day),
       eventTimes(db, EventNum.ALARM_FIRED, dayStart - LOOKBACK, to),
+      loadSleeps(db, addDays(day, -RECENT_SLEEP_DAYS), addDays(day, -1)),
     ]);
     onProgress?.(i, keys.length);
     if (streams.hr.length === 0) continue;
@@ -78,6 +91,8 @@ export async function recomputeDays(
       seenAwakeAt,
       manual,
       labels,
+      sleepEdits: edits,
+      recentSleeps: recent,
     });
     // Yield between days so the UI thread stays responsive during long recomputes.
     await new Promise((r) => setTimeout(r, 0));

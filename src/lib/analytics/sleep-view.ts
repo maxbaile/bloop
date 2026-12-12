@@ -1,6 +1,7 @@
 /** What the sleep screen says about a night (WHOOP's insufficient / sufficient / optimal). */
 import { STRESS_BUCKET_S } from '@/lib/analytics/stress';
-import { percentile, sd } from '@/lib/analytics/stats';
+import { CONSISTENCY, PERFORMANCE_BANDS } from '@/lib/analytics/sleep-score';
+import { percentile } from '@/lib/analytics/stats';
 import type { StageSegment } from '@/lib/analytics/types';
 
 export type SleepLevel = 'low' | 'ok' | 'optimal';
@@ -8,37 +9,26 @@ export const SLEEP_LEVELS: SleepLevel[] = ['low', 'ok', 'optimal'];
 export const SLEEP_LEVEL_LABEL: Record<SleepLevel, string> = { low: 'Insuffisant', ok: 'Suffisant', optimal: 'Optimal' };
 
 /** `[ok, optimal]` thresholds; `lowerIsBetter` flips the comparison. */
-export const levelOf = (v: number, [ok, optimal]: [number, number], lowerIsBetter = false): SleepLevel =>
+export const levelOf = (v: number, [ok, optimal]: readonly [number, number], lowerIsBetter = false): SleepLevel =>
   lowerIsBetter ? (v <= optimal ? 'optimal' : v <= ok ? 'ok' : 'low') : v >= optimal ? 'optimal' : v >= ok ? 'ok' : 'low';
 
+/**
+ * `[ok, optimal]` per value. Performance and hours: Sleep Performance's bands (sleep-score.ts,
+ * PERFORMANCE_BANDS); consistency: WHOOP's 90 %+ optimal, ok from 70 % (ours); efficiency and high
+ * stress: ours.
+ */
 export const THRESHOLDS = {
-  performance: [70, 85],
-  hours: [70, 85],
-  consistency: [65, 80],
+  performance: [PERFORMANCE_BANDS.sufficient, PERFORMANCE_BANDS.optimal],
+  hours: [PERFORMANCE_BANDS.sufficient, PERFORMANCE_BANDS.optimal],
+  consistency: [70, CONSISTENCY.optimal],
   efficiency: [80, 90],
   highStress: [15, 5],
-} as const satisfies Record<string, [number, number]>;
+} as const satisfies Record<string, readonly [number, number]>;
 
 const minuteOfDay = (ts: number) => {
   const d = new Date(ts * 1000);
   return d.getHours() * 60 + d.getMinutes();
 };
-
-/**
- * 0–100 regularity of bed and wake times over the given nights (WHOOP looks at the last 4): 100
- * minus 0.9 × the mean of the two standard deviations in minutes. Null with fewer than 2 nights.
- */
-export function consistency(nights: { start: number; end: number }[]): number | null {
-  if (nights.length < 2) return null;
-  // Bedtimes after midnight continue the evening (00:30 → 24:30) so they sit next to 23:30.
-  const bed = nights.map((n) => {
-    const m = minuteOfDay(n.start);
-    return m < 12 * 60 ? m + 1440 : m;
-  });
-  const wake = nights.map((n) => minuteOfDay(n.end));
-  const spread = ((sd(bed) ?? 0) + (sd(wake) ?? 0)) / 2;
-  return Math.round(Math.max(0, Math.min(100, 100 - 0.9 * spread)));
-}
 
 /** % of the measured stress buckets inside the sleep that were high (≥ 2); null if none measured. */
 export function highStressShare(

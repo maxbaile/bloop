@@ -5,6 +5,7 @@ import { DOWN, UP } from "@/components/panel";
 import { STRESS_COLOR, STRESS_LABEL } from "@/components/stress";
 import { recoveryBand } from "@/lib/analytics/recovery";
 import { levelOf, THRESHOLDS } from "@/lib/analytics/sleep-view";
+import { CONSISTENCY } from "@/lib/analytics/sleep-score";
 import { stressLevel } from "@/lib/analytics/stress";
 import { STRAIN_BANDS, strainBand } from "@/lib/analytics/strain-view";
 import type { DayMetrics } from "@/lib/analytics/types";
@@ -35,12 +36,28 @@ export type TrendMetricKey =
   | "recovery"
   | "strain"
   | "sleepPerformance"
+  | "sleepHoursVsNeed"
+  | "sleepConsistency"
+  | "sleepEfficiency"
+  | "restorative"
   | "sleepHours"
   | "hrv"
   | "restingHr"
   | "respRate"
   | "stress"
   | "calories";
+
+/** The three sleep levels of a component, best first, from its `[ok, optimal]` thresholds. */
+function sleepLevels([ok, optimal]: readonly [number, number]) {
+  return {
+    list: [
+      { key: "optimal", label: `Optimal (${optimal} % et plus)`, color: UP },
+      { key: "ok", label: `Suffisant (${ok}–${optimal - 1} %)`, color: "#9AA0A4" },
+      { key: "low", label: `Insuffisant (moins de ${ok} %)`, color: DOWN },
+    ],
+    of: (v: number) => levelOf(v, [ok, optimal]),
+  };
+}
 
 const STRAIN_SHADES = ["#6F7B85", "#5FB4E8", C.strain, "#FF9F1C"];
 const fr1 = (v: number) => v.toFixed(1).replace(".", ",");
@@ -103,6 +120,55 @@ export const TREND_METRICS: TrendMetric[] = [
       ],
       of: (v) => levelOf(v, THRESHOLDS.performance),
     },
+  },
+  {
+    key: "sleepHoursVsNeed",
+    label: "Heures vs besoin",
+    subject: "Tes heures vs besoin en moyenne",
+    icon: "moon.zzz",
+    get: (d) => d.sleepScore?.hours ?? null,
+    format: (v) => `${Math.round(v)}\u00a0%`,
+    axis: (v) => `${v} %`,
+    color: () => C.sleep,
+    kind: "bars",
+    scale: { min: 0, max: 100, ticks: [0, 50, 70, 85, 100] },
+    levels: sleepLevels(THRESHOLDS.hours),
+  },
+  {
+    key: "sleepConsistency",
+    label: "Régularité",
+    subject: "Ta régularité du sommeil moyenne",
+    icon: "clock.arrow.circlepath",
+    get: (d) => d.sleepScore?.consistency ?? null,
+    format: (v) => `${Math.round(v)}\u00a0%`,
+    axis: (v) => `${v} %`,
+    color: () => C.sleep,
+    kind: "bars",
+    scale: { min: 0, max: 100, ticks: [0, 50, 70, CONSISTENCY.optimal, 100] },
+    levels: sleepLevels(THRESHOLDS.consistency),
+  },
+  {
+    key: "sleepEfficiency",
+    label: "Efficacité",
+    subject: "Ton efficacité du sommeil moyenne",
+    icon: "bed.double",
+    get: (d) => d.sleepScore?.efficiency ?? null,
+    format: (v) => `${Math.round(v)}\u00a0%`,
+    axis: (v) => `${v} %`,
+    color: () => C.sleep,
+    kind: "line",
+    levels: sleepLevels(THRESHOLDS.efficiency),
+  },
+  {
+    key: "restorative",
+    label: "Sommeil réparateur",
+    subject: "Ton sommeil réparateur moyen",
+    icon: "sparkles",
+    get: (d) => d.restorative ?? null,
+    format: hhmm,
+    axis: (v) => hhmm(v),
+    color: () => C.rem,
+    kind: "bars",
   },
   {
     key: "sleepHours",

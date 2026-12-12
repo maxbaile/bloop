@@ -12,6 +12,7 @@ import type {
   ManualSpan,
   RRSample,
   SkinSample,
+  SleepEdit,
   SleepSession,
   Workout,
   WorkoutLabel,
@@ -103,6 +104,16 @@ INSERT OR IGNORE INTO journal_tracked (key, pos) VALUES ('alcohol', 0), ('caffei
 CREATE TABLE IF NOT EXISTS journal_custom (key TEXT PRIMARY KEY NOT NULL, label TEXT NOT NULL, question TEXT NOT NULL, icon TEXT NOT NULL, created INTEGER NOT NULL) WITHOUT ROWID;
 `;
 
+/**
+ * The user's sleep edits (input to the analysis, sleep-edits.ts), on spans so they survive
+ * re-detection: `kind` 'adjust' | 'add' | 'delete'; `det_start`/`det_end` the detected span it was
+ * made on (null for an added sleep), `start`/`end` the user's (null for a deletion); `nap` an added
+ * sleep's kind (null: by duration). Kept as labelled examples for detection.
+ */
+const MIGRATION_12 = `
+CREATE TABLE IF NOT EXISTS sleep_edit (id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT NOT NULL, det_start INTEGER, det_end INTEGER, start INTEGER, end INTEGER, nap INTEGER, at INTEGER NOT NULL);
+`;
+
 export const MIGRATIONS = [
   MIGRATION_1,
   MIGRATION_2,
@@ -115,6 +126,7 @@ export const MIGRATIONS = [
   MIGRATION_9,
   MIGRATION_10,
   MIGRATION_11,
+  MIGRATION_12,
 ];
 
 const cache = new Map<string, Promise<DB>>();
@@ -384,6 +396,69 @@ export async function deleteLabels(db: DB, starts: number[]) {
   );
 }
 
+// ── Sleep edits ──────────────────────────────────────────────────────────────
+
+type SleepEditRow = {
+  id: number;
+  kind: SleepEdit['kind'];
+  det_start: number | null;
+  det_end: number | null;
+  start: number | null;
+  end: number | null;
+  nap: number | null;
+  at: number;
+};
+
+/** Every sleep edit (a short table: one row per correction), by time. */
+export async function loadSleepEdits(db: DB): Promise<SleepEdit[]> {
+  const rows = await db.getAllAsync<SleepEditRow>(
+    'SELECT id, kind, det_start, det_end, start, end, nap, at FROM sleep_edit ORDER BY COALESCE(start, det_start)',
+  );
+  return rows.map((r) => ({
+    id: r.id,
+    kind: r.kind,
+    detStart: r.det_start,
+    detEnd: r.det_end,
+    start: r.start,
+    end: r.end,
+    nap: r.nap === null ? null : r.nap === 1,
+    at: r.at,
+  }));
+}
+
+/** Stores an edit (replacing the one with its `id`); returns its id. */
+export async function saveSleepEdit(db: DB, e: SleepEdit): Promise<number> {
+  return serialWrite(async () => {
+    const args = [e.kind, e.detStart, e.detEnd, e.start, e.end, e.nap === null ? null : e.nap ? 1 : 0, e.at];
+    if (e.id != null) {
+      await db.runAsync(
+        'INSERT OR REPLACE INTO sleep_edit (id, kind, det_start, det_end, start, end, nap, at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+        e.id,
+        ...args,
+      );
+      return e.id;
+    }
+    await db.runAsync('INSERT INTO sleep_edit (kind, det_start, det_end, start, end, nap, at) VALUES (?, ?, ?, ?, ?, ?, ?)', ...args);
+    const r = await db.getFirstAsync<{ id: number }>('SELECT last_insert_rowid() AS id');
+    return r?.id ?? 0;
+  });
+}
+
+export async function deleteSleepEdit(db: DB, id: number) {
+  await serialWrite(() => db.runAsync('DELETE FROM sleep_edit WHERE id = ?', id));
+}
+
+/** Stores one sleep row as is (the edited sleep shown at once, before or without a recompute). */
+export async function putSleep(db: DB, day: string, s: SleepSession) {
+  await serialWrite(() =>
+    db.runAsync('INSERT OR REPLACE INTO sleep_session (start, day, json) VALUES (?, ?, ?)', s.start, day, JSON.stringify(s)),
+  );
+}
+
+export async function deleteSleepRow(db: DB, start: number) {
+  await serialWrite(() => db.runAsync('DELETE FROM sleep_session WHERE start = ?', start));
+}
+
 // ── Key/value ────────────────────────────────────────────────────────────────
 
 export async function kvGet<T>(db: DB, key: string): Promise<T | null> {
@@ -397,7 +472,7 @@ export async function kvSet(db: DB, key: string, value: unknown) {
 
 export async function wipe(db: DB) {
   await db.execAsync(
-    'DELETE FROM hr; DELETE FROM rr; DELETE FROM gravity; DELETE FROM battery; DELETE FROM event; DELETE FROM day_metric; DELETE FROM sleep_session; DELETE FROM workout; DELETE FROM manual_workout; DELETE FROM workout_label; DELETE FROM journal; DELETE FROM journal_tracked; DELETE FROM journal_custom; DELETE FROM skin; DELETE FROM metric; DELETE FROM raw_frame; DELETE FROM kv WHERE key LIKE \'diag%\';',
+    'DELETE FROM hr; DELETE FROM rr; DELETE FROM gravity; DELETE FROM battery; DELETE FROM event; DELETE FROM day_metric; DELETE FROM sleep_session; DELETE FROM workout; DELETE FROM manual_workout; DELETE FROM workout_label; DELETE FROM sleep_edit; DELETE FROM journal; DELETE FROM journal_tracked; DELETE FROM journal_custom; DELETE FROM skin; DELETE FROM metric; DELETE FROM raw_frame; DELETE FROM kv WHERE key LIKE \'diag%\';',
   );
 }
 
