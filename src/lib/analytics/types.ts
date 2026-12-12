@@ -48,10 +48,48 @@ export type SleepSession = {
   efficiency: number;
   disturbances: number;
   restingHr: number | null;
-  /** Mean RMSSD over 5-min windows, ms. */
+  /** RMSSD of 5-min windows across the sleep, weighted toward deep sleep and the end of the night (sessionHrv), ms. */
   hrv: number | null;
   stages: StageSegment[];
   isNap: boolean;
+  /** Bounds set by the user (sleep-edits.ts): not detected, kept whatever detection finds. */
+  edited?: true;
+};
+
+/**
+ * A user's correction of the sleeps (input to the analysis, and a labelled example for detection):
+ * `adjust` moves a sleep's bounds, `add` records a missed one, `delete` removes a false one.
+ * `detStart`/`detEnd`: the detected span it was made on (adjust, delete), kept when the edit is
+ * edited again; `start`/`end`: the user's span (adjust, add). `nap`: an added sleep's kind (null:
+ * by duration). Unix s.
+ */
+export type SleepEdit = {
+  id?: number;
+  kind: 'adjust' | 'add' | 'delete';
+  detStart: number | null;
+  detEnd: number | null;
+  start: number | null;
+  end: number | null;
+  nap: boolean | null;
+  at: number;
+};
+
+/** The night's sleep need by source, minutes (sleep-need.ts); `naps` is subtracted. */
+export type NeedParts = {
+  base: number;
+  /** The base blends in the one learned from unconstrained nights (else: the profile's). */
+  learned: boolean;
+  strain: number;
+  debt: number;
+  naps: number;
+};
+
+/** Sleep Performance components, 0–100 (sleep-score.ts); `stress` is the high-stress share (lower is better). */
+export type SleepComponents = {
+  hours: number | null;
+  consistency: number | null;
+  efficiency: number | null;
+  stress: number | null;
 };
 
 export type Workout = {
@@ -97,11 +135,25 @@ export type DayMetrics = {
   day: string;
   recovery: number | null;
   strain: number | null;
+  /** Composite Sleep Performance, 0–100 (sleep-score.ts): hours vs needed, consistency, efficiency, stress. */
   sleepPerformance: number | null;
-  /** Minutes of sleep needed for 100 % (baseline + strain + debt). */
+  /** Its components (absent on rows computed before them). */
+  sleepScore?: SleepComponents | null;
+  /** Minutes of sleep needed for 100 % (baseline + strain + debt − naps). */
   sleepNeed: number | null;
+  /** The need by source (absent on old rows). */
+  needParts?: NeedParts | null;
   /** Minutes asleep in the main sleep + naps. */
   sleepMinutes: number | null;
+  /** Minutes asleep in the main sleep alone. */
+  mainSleep?: number | null;
+  /** Minutes asleep in the day's naps. */
+  napMinutes?: number | null;
+  /** The main sleep ended without the strap's alarm: an unconstrained night (learns the base need). */
+  unconstrained?: boolean | null;
+  /** Deep + REM minutes of the main sleep, and their share of its time asleep (%). */
+  restorative?: number | null;
+  restorativePct?: number | null;
   hrv: number | null;
   restingHr: number | null;
   calories: number | null;

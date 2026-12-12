@@ -7,7 +7,9 @@ import { AppState } from 'react-native';
 import { effectiveMaxHr } from '@/lib/analytics/strain';
 import { labelFor, withAnswer } from '@/lib/analytics/activity-learn';
 import { customKey, type CustomBehavior } from '@/lib/analytics/journal-catalog';
-import type { HRSample, LabelAnswer, ManualSpan, Profile, Workout } from '@/lib/analytics/types';
+import { editOf, nextEdit, reshapeSession } from '@/lib/analytics/sleep-edits';
+import type { SleepGoal } from '@/lib/analytics/sleep-score';
+import type { HRSample, LabelAnswer, ManualSpan, Profile, SleepSession, Workout } from '@/lib/analytics/types';
 import { manualWorkout } from '@/lib/analytics/workouts';
 import { DEFAULT_ALARM, type AlarmSettings } from '@/lib/alarm';
 import { exportToHealth, noteDaysRecomputed } from '@/lib/health';
@@ -21,12 +23,17 @@ import {
   deleteCustomBehavior,
   deleteLabels,
   deleteManualWorkout,
+  deleteSleepEdit,
+  deleteSleepRow,
   deleteWorkout,
   kvGet,
   kvSet,
   loadDays,
   loadLabels,
+  loadSleepEdits,
   oldestHrTs,
+  putSleep,
+  saveSleepEdit,
   loadTracked,
   openDb,
   saveLabel,
@@ -89,8 +96,8 @@ export async function saveSetting<K extends keyof Settings>(key: K, value: Setti
   await kvSet(await settingsDb(), key, value);
 }
 
-/** Bump when the demo gains data (2: stress + journal, 3: night vitals, 4: workouts swing the wrist like a walk, 5: journal follow-ups and unlocked insights). */
-const DEMO_SEED_VERSION = 5;
+/** Bump when the demo gains data (2: stress + journal, 3: night vitals, 4: workouts swing the wrist like a walk, 5: journal follow-ups and unlocked insights, 6: three weeks (a learned sleep need), sleep edits and a nap). */
+const DEMO_SEED_VERSION = 6;
 
 let recomputing: Promise<void> | null = null;
 
@@ -111,8 +118,8 @@ function lastSeenAwake(): number | null {
   return seenAwakeAt;
 }
 
-/** Bump when the engine gains a metric that past days should get (2: night vitals, 3: HR-anchored R-R, 4: beat continuity, 5: awake-in-bed edges, 3-h night, 6: HR coverage required, 7: workouts need motion, naps need a resting HR, 8: awake stress reference, calories billed on motion, 9: activity HR must drop when the wrist stops, 10: fidgeting is not activity for stress, 11: sleep stages from a model fitted on PSG, 12: awake-in-bed edges by their share of awake blocks, 13: activities and calories from walking minutes, not a moving wrist, 14: activities timed in Live are workouts, billed as effort and kept out of stress; detected activities need 15 min and an activity Strain of 8, as WHOOP, 15: workouts carry the user's answers and learned ones; a drive's HR leaves the day's load, 16: a long motionless stretch at a raised HR (alcohol) is sleep, not lying awake; the first Recovery on the 4th night). */
-const ANALYTICS_VERSION = 16;
+/** Bump when the engine gains a metric that past days should get (2: night vitals, 3: HR-anchored R-R, 4: beat continuity, 5: awake-in-bed edges, 3-h night, 6: HR coverage required, 7: workouts need motion, naps need a resting HR, 8: awake stress reference, calories billed on motion, 9: activity HR must drop when the wrist stops, 10: fidgeting is not activity for stress, 11: sleep stages from a model fitted on PSG, 12: awake-in-bed edges by their share of awake blocks, 13: activities and calories from walking minutes, not a moving wrist, 14: activities timed in Live are workouts, billed as effort and kept out of stress; detected activities need 15 min and an activity Strain of 8, as WHOOP, 15: workouts carry the user's answers and learned ones; a drive's HR leaves the day's load, 16: a long motionless stretch at a raised HR (alcohol) is sleep, not lying awake; the first Recovery on the 4th night, 17: WHOOP's sleep: Sleep Performance as a composite (hours vs. needed, consistency over 4 days, efficiency, sleep stress), need with a learned base and nap credit, nightly HRV weighted toward deep sleep and the end of the night (past HRV and Recovery change), the user's sleep edits). */
+const ANALYTICS_VERSION = 17;
 
 /** Recompute the last 30 days once after an engine upgrade, else from `fallbackDay`. */
 export async function recomputeAfterUpgrade(fallbackDay: string) {
@@ -127,7 +134,11 @@ export async function recomputeAfterUpgrade(fallbackDay: string) {
  * Recompute [fromDay, today] on the strap DB (at most the last 30 days), serialized so overlapping
  * triggers queue up. `only`: just `fromDay`, however old (an answer about an old activity).
  */
-export async function recompute(fromDay?: string, only = false) {
+/**
+ * `only`: that one day. `clamp`: start no earlier than 30 days ago (an engine upgrade); a sleep
+ * correction passes false, since every day after the corrected one depends on it.
+ */
+export async function recompute(fromDay?: string, only = false, clamp = true) {
   const run = async () => {
     if (getState().mode !== 'strap') return;
     const db = await openDb('bloop.db');
@@ -138,7 +149,7 @@ export async function recompute(fromDay?: string, only = false) {
       from = dayKeyOfTs(oldest);
     }
     const floor = addDays(todayKey(), -30);
-    if (from < floor && !only) from = floor;
+    if (from < floor && !only && clamp) from = floor;
     const to = only ? from : todayKey();
     const t0 = Date.now();
     await recomputeDays(
@@ -228,6 +239,71 @@ export async function deleteManualActivity(w: Workout & { day: string }) {
   await deleteWorkout(db, w.start);
   bumpData();
   if (mode === 'strap') recompute(w.day).catch((e) => log(`Analyse après la suppression échouée : ${(e as Error).message}`));
+}
+
+// ── Sleep edits ──────────────────────────────────────────────────────────────
+
+type ShownSleep = SleepSession & { day: string };
+
+/**
+ * Stores the user's correction of a sleep (`span`: its new bounds; null: delete it) and re-scores
+ * from the earliest day it touches. The row changes at once (fitted to the new bounds, see
+ * reshapeSession); in strap mode the recompute then rebuilds it from the stored streams, with the
+ * days after it (need, consistency and baselines follow). The demo keeps the fitted row.
+ */
+export async function editSleep(s: ShownSleep, span: { start: number; end: number } | null) {
+  const mode = getState().mode;
+  const db = await currentDb();
+  const existing = s.edited ? editOf(s, await loadSleepEdits(db)) : null;
+  const edit = nextEdit(s, existing, span, nowS());
+  if (edit) await saveSleepEdit(db, edit);
+  else if (existing?.id != null) await deleteSleepEdit(db, existing.id);
+  const { day: _, ...row } = s;
+  await deleteSleepRow(db, s.start);
+  const day = span ? dayKeyOfTs(span.end) : s.day;
+  if (span) await putSleep(db, day, reshapeSession(row, span.start, span.end));
+  bumpData();
+  if (mode === 'strap') rescoreFrom(day < s.day ? day : s.day);
+}
+
+/** Records a sleep or nap detection missed, ending on its day, and re-scores from that day. */
+export async function addSleep(span: { start: number; end: number }, nap: boolean) {
+  const mode = getState().mode;
+  const db = await currentDb();
+  await saveSleepEdit(db, { kind: 'add', detStart: null, detEnd: null, start: span.start, end: span.end, nap, at: nowS() });
+  const day = dayKeyOfTs(span.end);
+  const empty: SleepSession = {
+    start: span.start,
+    end: span.end,
+    inBed: 0,
+    asleep: 0,
+    light: 0,
+    deep: 0,
+    rem: 0,
+    awake: 0,
+    efficiency: 0,
+    disturbances: 0,
+    restingHr: null,
+    hrv: null,
+    stages: [],
+    isNap: nap,
+  };
+  await putSleep(db, day, reshapeSession(empty, span.start, span.end, nap));
+  bumpData();
+  if (mode === 'strap') rescoreFrom(day);
+}
+
+/** The Sleep Coach goal (planner and goal alarm): only the bedtime advice changes, not the strap's alarm. */
+export async function setSleepGoal(goal: SleepGoal) {
+  const alarm = { ...getState().alarm, goal };
+  setState({ alarm });
+  await saveSetting('alarm', alarm);
+  await refreshScheduled().catch(() => undefined);
+}
+
+/** Re-scores every day from `day` (the earliest the correction touches) to today: need, consistency and baselines follow. */
+function rescoreFrom(day: string) {
+  recompute(day, false, false).catch((e) => log(`Analyse après la correction du sommeil échouée : ${(e as Error).message}`));
 }
 
 // ── Journal ──────────────────────────────────────────────────────────────────

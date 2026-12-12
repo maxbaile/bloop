@@ -1,5 +1,6 @@
 /** What the home screen derives: tonight's bedtime, the day's outlook, the last stress reading. */
-import { sleepNeedParts } from '@/lib/analytics/engine';
+import { needTotal, nextNeedParts } from '@/lib/analytics/sleep-need';
+import { goalMinutes, type SleepGoal } from '@/lib/analytics/sleep-score';
 import { recoveryBand, strainTarget } from '@/lib/analytics/recovery';
 import { median } from '@/lib/analytics/stats';
 import { STRESS_BUCKET_S, type StressDay } from '@/lib/analytics/stress';
@@ -29,6 +30,9 @@ export function usualWake(ends: number[]): number | null {
 export type Tonight = {
   /** Sleep to get tonight to cover the need of tomorrow, minutes. */
   need: number;
+  /** The share of it the chosen goal asks for (Sleep Coach), minutes. */
+  sleep: number;
+  goal: SleepGoal;
   /** In bed by, minutes after midnight (may be after midnight: < wake). */
   bedtime: number;
   wake: number;
@@ -37,24 +41,27 @@ export type Tonight = {
 };
 
 /**
- * Tonight's plan, as WHOOP: tomorrow's need (base + today's strain + the debt left by last night),
- * stretched by the usual efficiency since time awake in bed does not count, counted back from the
- * wake time.
+ * Tonight's plan, as WHOOP's Sleep Planner: tomorrow's need (base + today's strain + the debt left
+ * by last night − today's naps), the share of it the goal asks for (Peak 100 %, Perform 85 %, Get By
+ * 75 %), stretched by the usual efficiency since time awake in bed does not count, counted back from
+ * the wake time. `naps`: minutes asleep in naps since this morning's sleep.
  */
 export function tonight(
   profile: Profile,
-  today: Pick<DayMetrics, 'strain' | 'sleepNeed' | 'sleepMinutes'> | null,
+  today: (Pick<DayMetrics, 'strain' | 'sleepNeed' | 'sleepMinutes'> & Partial<Pick<DayMetrics, 'mainSleep' | 'needParts'>>) | null,
   wake: number,
   efficiency: number | null,
   nowMin: number,
+  goal: SleepGoal = 'peak',
+  naps = 0,
 ): Tonight {
-  const n = sleepNeedParts(profile, today ?? undefined);
-  const need = Math.round(n.base + n.strain + n.debt);
-  const inBed = need / Math.min(0.98, Math.max(0.75, efficiency ?? 0.9));
+  const need = needTotal(nextNeedParts(profile, today, naps));
+  const sleep = goalMinutes(need, goal);
+  const inBed = sleep / Math.min(0.98, Math.max(0.75, efficiency ?? 0.9));
   const bedtime = (((wake - inBed) % DAY_MIN) + DAY_MIN) % DAY_MIN;
   // "Now" from bedtime to the wake time, across midnight.
   const since = (((nowMin - bedtime) % DAY_MIN) + DAY_MIN) % DAY_MIN;
-  return { need, bedtime, wake, now: since < inBed };
+  return { need, sleep, goal, bedtime, wake, now: since < inBed };
 }
 
 /** The last measured stress of a day and when (unix s), for "1,6 · MOYEN · 13:40". */
@@ -102,8 +109,8 @@ export function outlook(p: {
   if (p.tonight) {
     parts.push(
       p.tonight.now
-        ? `C'est l'heure d'aller te coucher pour dormir ${hhmm(p.tonight.need)} avant ${clockOf(p.tonight.wake)}.`
-        : `Ce soir, au lit vers ${clockOf(p.tonight.bedtime)} pour dormir ${hhmm(p.tonight.need)} avant ${clockOf(p.tonight.wake)}.`,
+        ? `C'est l'heure d'aller te coucher pour dormir ${hhmm(p.tonight.sleep)} avant ${clockOf(p.tonight.wake)}.`
+        : `Ce soir, au lit vers ${clockOf(p.tonight.bedtime)} pour dormir ${hhmm(p.tonight.sleep)} avant ${clockOf(p.tonight.wake)}.`,
     );
   }
   return parts.join(' ');

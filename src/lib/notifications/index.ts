@@ -11,7 +11,8 @@ import * as Notifications from 'expo-notifications';
 import { router } from 'expo-router';
 
 import { nextWake } from '@/lib/alarm';
-import { sleepNeedMinutes } from '@/lib/analytics/engine';
+import { needTotal, nextNeedParts } from '@/lib/analytics/sleep-need';
+import { goalMinutes } from '@/lib/analytics/sleep-score';
 import { todayKey } from '@/lib/dates';
 import { journalFor, kvGet, kvSet, loadDays, loadSleeps, loadWorkouts, openDb } from '@/lib/db/database';
 import { getState, log } from '@/lib/store';
@@ -135,7 +136,7 @@ export async function afterRecompute() {
   await refreshBedtime();
 }
 
-/** Bedtime advice before tonight's alarm: tonight's sleep need, minus 30 min of warning. */
+/** Bedtime advice before tonight's alarm: the Sleep Coach goal's share of tonight's need, minus 30 min of warning. */
 export async function refreshBedtime() {
   await cancel(ID.bedtime);
   const { alarm, profile } = getState();
@@ -144,8 +145,12 @@ export async function refreshBedtime() {
   const now = Date.now() / 1000;
   if (wake === null || wake - now > 20 * 3600) return;
   const today = todayKey();
-  const [m] = await loadDays(await openDb('bloop.db'), today, today);
-  const need = sleepNeedMinutes(profile, m ? { ...m } : undefined);
+  const db = await openDb('bloop.db');
+  const [[m], sleeps] = await Promise.all([loadDays(db, today, today), loadSleeps(db, today, today)]);
+  // Naps since this morning's sleep lower tonight's need.
+  const main = sleeps.find((s) => !s.isNap);
+  const naps = sleeps.filter((s) => s.isNap && (!main || s.end > main.end)).reduce((t, s) => t + s.asleep, 0);
+  const need = goalMinutes(needTotal(nextNeedParts(profile, m, naps)), alarm.goal ?? 'peak');
   const at = bedtimeFor(wake, need) - BEDTIME_LEAD_MIN * 60;
   if (at > now + 60) await post(bedtimeMessage(wake, need), at, ID.bedtime);
 }

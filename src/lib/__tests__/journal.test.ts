@@ -253,7 +253,7 @@ describe('journal migration', () => {
     migrate(0, 10);
     raw.exec("INSERT INTO journal (day, key, value) VALUES ('2026-12-01', 'alcohol', 1), ('2026-12-01', 'reading', 0)");
     migrate(10, dbm.MIGRATIONS.length);
-    expect(dbm.MIGRATIONS.length).toBe(11);
+    expect(dbm.MIGRATIONS.length).toBe(12);
     const db = adapter(raw);
     expect(await dbm.allJournal(db)).toEqual([
       { day: '2026-12-01', key: 'alcohol', value: 1, amount: null, time: null },

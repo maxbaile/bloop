@@ -5,7 +5,8 @@ import { Pressable, Text, View } from 'react-native';
 import { ChoiceChip, Group, ToggleRow } from '@/components/ds-rows';
 import { DetailHeader, PanelButton } from '@/components/panel';
 import { Icon, Screen, Tile } from '@/components/ui';
-import { formatAlarm, nextWake, type AlarmSettings } from '@/lib/alarm';
+import { ALARM_WINDOWS, alarmMode, formatAlarm, nextWake, type AlarmMode, type AlarmSettings } from '@/lib/alarm';
+import { SLEEP_GOAL_LABEL, SLEEP_GOALS, type SleepGoal } from '@/lib/analytics/sleep-score';
 import { strap } from '@/lib/ble/client';
 import { saveSetting } from '@/lib/data/repo';
 import { refreshBedtime } from '@/lib/notifications';
@@ -15,7 +16,19 @@ import { C, S } from '@/theme';
 
 const WEEK = [1, 2, 3, 4, 5, 6, 0];
 const DAY_LETTER = ['D', 'L', 'M', 'M', 'J', 'V', 'S'];
-const WINDOWS = [0, 15, 30, 45];
+const MODES: { mode: AlarmMode; label: string }[] = [
+  { mode: 'exact', label: 'Exact' },
+  { mode: 'smart', label: 'Léger' },
+  { mode: 'goal', label: 'Objectif' },
+];
+const GOALS: SleepGoal[] = ['peak', 'perform', 'getby'];
+
+/** Switching mode keeps the window when the new mode offers it, else its middle choice. */
+function modePatch(mode: AlarmMode, window: number): Partial<AlarmSettings> {
+  const choices = ALARM_WINDOWS[mode];
+  if (mode === 'exact') return { mode, window: 0 };
+  return { mode, window: choices.includes(window) ? window : choices[1] };
+}
 
 async function update(patch: Partial<AlarmSettings>) {
   const alarm = { ...getState().alarm, ...patch };
@@ -56,14 +69,16 @@ export default function Alarm() {
   const mode = useApp((s) => s.mode);
   const connected = conn === 'connected';
   const planned = nextWake(alarm);
+  const how = alarmMode(alarm);
 
   return (
     <Screen glow={C.pageTop} bg={C.page}>
       <Stack.Screen options={{ headerShown: false }} />
       <DetailHeader title="Réveil intelligent" />
       <Text style={{ color: C.text2, fontSize: 14, lineHeight: 20 }}>
-        Le bracelet vibre au poignet, en silence. Dans la fenêtre choisie, Bloop te réveille au premier moment de sommeil
-        léger ; l’alarme du bracelet reste programmée en secours, même si le téléphone est loin.
+        Le bracelet vibre au poignet, en silence. À l’heure exacte, au premier moment de sommeil léger de la fenêtre, ou
+        dès ton objectif de sommeil atteint ; l’alarme du bracelet reste programmée en secours, même si le téléphone est
+        loin.
       </Text>
 
       <Tile style={{ paddingVertical: 0 }}>
@@ -82,18 +97,48 @@ export default function Alarm() {
         <Stepper value={alarm.minute} step={5} max={60} onChange={(minute) => update({ minute })} />
       </Tile>
 
-      <Group title="Fenêtre de réveil">
+      <Group title="Mode de réveil">
         <View style={{ flexDirection: 'row', gap: S.sm }}>
-          {WINDOWS.map((w) => (
-            <ChoiceChip key={w} label={w === 0 ? 'Exact' : `${w} min`} on={alarm.window === w} onPress={() => update({ window: w })} />
+          {MODES.map((m) => (
+            <ChoiceChip key={m.mode} label={m.label} on={how === m.mode} onPress={() => update(modePatch(m.mode, alarm.window))} />
           ))}
         </View>
         <Text style={{ color: C.text3, fontSize: 13, lineHeight: 18 }}>
-          {alarm.window
-            ? `Entre ${formatAlarm(shift(alarm, -alarm.window))} et ${formatAlarm(alarm)}, selon ton sommeil.`
-            : `À ${formatAlarm(alarm)} précises.`}
+          {how === 'exact'
+            ? `À ${formatAlarm(alarm)} précises.`
+            : how === 'smart'
+              ? `Entre ${formatAlarm(shift(alarm, -alarm.window))} et ${formatAlarm(alarm)}, au premier moment de sommeil léger.`
+              : `Dès que ton objectif de sommeil est atteint, entre ${formatAlarm(shift(alarm, -alarm.window))} et ${formatAlarm(alarm)} au plus tard, de préférence en sommeil léger. Le téléphone doit rester près du bracelet ; sinon, l’alarme sonne à ${formatAlarm(alarm)}.`}
         </Text>
       </Group>
+
+      {how !== 'exact' && (
+        <Group title={how === 'goal' ? 'Au plus tôt' : 'Fenêtre de réveil'}>
+          <View style={{ flexDirection: 'row', gap: S.sm }}>
+            {ALARM_WINDOWS[how].map((w) => (
+              <ChoiceChip key={w} label={w >= 60 ? `${w / 60} h${w % 60 ? ` ${w % 60}` : ''}` : `${w} min`} on={alarm.window === w} onPress={() => update({ window: w })} />
+            ))}
+          </View>
+        </Group>
+      )}
+
+      {how === 'goal' && (
+        <Group title="Objectif de sommeil">
+          <View style={{ flexDirection: 'row', gap: S.sm }}>
+            {GOALS.map((g) => (
+              <ChoiceChip
+                key={g}
+                label={`${Math.round(SLEEP_GOALS[g] * 100)} %`}
+                on={(alarm.goal ?? 'peak') === g}
+                onPress={() => update({ goal: g })}
+              />
+            ))}
+          </View>
+          <Text style={{ color: C.text3, fontSize: 13, lineHeight: 18 }}>
+            {`${SLEEP_GOAL_LABEL[alarm.goal ?? 'peak']} : ${Math.round(SLEEP_GOALS[alarm.goal ?? 'peak'] * 100)} % de ton besoin de sommeil de la nuit à dormir avant d’être réveillé. Le même objectif règle l’heure de coucher conseillée.`}
+          </Text>
+        </Group>
+      )}
 
       <Group title="Jours">
         <View style={{ flexDirection: 'row', gap: S.xs }}>

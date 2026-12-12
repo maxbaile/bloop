@@ -11,7 +11,7 @@ import { anchorLive, anchorRR } from '@/lib/analytics/hrv';
 import { detectSleep } from '@/lib/analytics/sleep';
 import { breakdown, change, curve, curveRuns, summary } from '@/lib/analytics/stress-view';
 import { strainBand, strainInsight } from '@/lib/analytics/strain-view';
-import { consistency, eveningMinutes, highStressShare, levelOf, sleepInsight, THRESHOLDS, typicalRange, wakeSpans } from '@/lib/analytics/sleep-view';
+import { eveningMinutes, highStressShare, levelOf, sleepInsight, THRESHOLDS, typicalRange, wakeSpans } from '@/lib/analytics/sleep-view';
 import { plausibleSleeps, sleepNeedParts } from '@/lib/analytics/engine';
 import { detectWorkouts, MIN_BOUT_STRAIN, walkingByMinute } from '@/lib/analytics/workouts';
 import { clockOf, lastStress, outlook, tonight, usualWake } from '@/lib/analytics/home-view';
@@ -404,15 +404,11 @@ describe('strain view', () => {
 });
 
 describe('sleep and recovery views', () => {
-  test('levels and regularity', () => {
+  test('levels', () => {
     expect(levelOf(74, THRESHOLDS.hours)).toBe('ok');
     expect(levelOf(0, THRESHOLDS.highStress, true)).toBe('optimal');
-    const at = (d: number, h: number, m = 0) => new Date(2026, 11, d, h, m).getTime() / 1000;
-    const same = [8, 9, 10, 11].map((d) => ({ start: at(d - 1, 23), end: at(d, 7) }));
-    expect(consistency(same)).toBe(100);
-    // 23:00 and 00:30 bedtimes are 90 min apart, not 22.5 h.
-    const shifted = [{ start: at(7, 23), end: at(8, 7) }, { start: at(9, 0, 30), end: at(9, 7) }];
-    expect(consistency(shifted)).toBe(Math.round(100 - 0.9 * (Math.sqrt(4050) / 2)));
+    expect(levelOf(89, THRESHOLDS.consistency)).toBe('ok');
+    expect(levelOf(90, THRESHOLDS.consistency)).toBe('optimal');
   });
 
   test('high stress share in the night', () => {
@@ -461,8 +457,8 @@ describe('sleep and recovery views', () => {
 describe('sleep details', () => {
   test('need by source', () => {
     const profile = { sleepNeedHours: 7.5 } as Parameters<typeof sleepNeedParts>[0];
-    expect(sleepNeedParts(profile, { strain: 14, sleepNeed: 480, sleepMinutes: 380 })).toEqual({ base: 450, strain: 20, debt: 30 });
-    expect(sleepNeedParts(profile, undefined)).toEqual({ base: 450, strain: 0, debt: 0 });
+    expect(sleepNeedParts(profile, { strain: 14, sleepNeed: 480, sleepMinutes: 380 })).toEqual({ base: 450, learned: false, strain: 20, debt: 30, naps: 0 });
+    expect(sleepNeedParts(profile, undefined)).toEqual({ base: 450, learned: false, strain: 0, debt: 0, naps: 0 });
   });
 
   test('usual range, asleep / awake spans, evening clock', () => {

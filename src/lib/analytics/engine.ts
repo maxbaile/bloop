@@ -3,7 +3,8 @@
  * day's metrics, its sleep sessions and detected workouts.
  *
  * Day model (simple and predictable):
- *  - Sleep & recovery of day D come from the main sleep that ENDS on D.
+ *  - Sleep & recovery of day D come from the main sleep that ENDS on D, after the user's sleep edits
+ *    (sleep-edits.ts): an edited sleep's bounds win over detection.
  *  - Strain, calories and zones of day D cover local midnight → midnight (or now).
  *  - Workouts of day D: the sessions timed by hand in Live that START on D, plus the detected ones
  *    that overlap no timed session, labelled with the user's answers (activity-learn.ts). Bouts
@@ -13,7 +14,10 @@
 import { boutFeatures, labelWorkouts } from './activity-learn';
 import { baselineStatus, recoveryScore, rollingBaseline } from './recovery';
 import { anchorRR } from './hrv';
-import { detectSleep } from './sleep';
+import { detectSleep, sessionFromSpan } from './sleep';
+import { applySleepEdits } from './sleep-edits';
+import { needTotal, sleepNeedParts } from './sleep-need';
+import { hoursVsNeeded, previousDayStarts, restorativeOf, CONSISTENCY, sleepConsistency, sleepPerformanceOf, sleepStressShare } from './sleep-score';
 import { calories, strain, zoneSeconds } from './strain';
 import { max, mean, percentile, window } from './stats';
 import { awakeRestingHr, stressDay } from './stress';
@@ -26,13 +30,16 @@ import type {
   Profile,
   RRSample,
   SkinSample,
+  SleepComponents,
+  SleepEdit,
   SleepSession,
   Workout,
   WorkoutLabel,
 } from './types';
 import { nightRespRate, nightSkinRaw } from './vitals';
 
-export type DayHistory = Pick<DayMetrics, 'day' | 'hrv' | 'restingHr' | 'strain' | 'sleepNeed' | 'sleepMinutes' | 'awakeRestHr'>;
+export type DayHistory = Pick<DayMetrics, 'day' | 'hrv' | 'restingHr' | 'strain' | 'sleepNeed' | 'sleepMinutes' | 'awakeRestHr'> &
+  Partial<Pick<DayMetrics, 'mainSleep' | 'unconstrained'>>;
 
 export type DayInput = {
   day: string;
@@ -64,6 +71,16 @@ export type DayInput = {
    * to them, every one with features trains the k-NN that classifies the unanswered ones.
    */
   labels?: WorkoutLabel[];
+  /**
+   * The user's sleep edits, all those near the day (also one made on a sleep another day owns: its
+   * detected sleep must go here too). `hr`/`rr`/`gravity` must cover the edited spans ending today.
+   */
+  sleepEdits?: SleepEdit[];
+  /**
+   * Sleeps (nights and naps) of the 4 days before, as saved: Sleep Consistency compares the last 4
+   * days, and naps since the last night lower tonight's need.
+   */
+  recentSleeps?: Pick<SleepSession, 'start' | 'end' | 'isNap' | 'asleep'>[];
 };
 
 export type DayResult = {
@@ -83,23 +100,7 @@ const LOOKBACK = 12 * 3600;
 /** Data after midnight read to confirm a sleep that ends late in the evening is over. */
 export const SLEEP_CONFIRM = 3600;
 
-/** The night's sleep need in minutes, by source: baseline, the previous day's strain, sleep debt. */
-export function sleepNeedParts(
-  profile: Profile,
-  prev: Pick<DayHistory, 'strain' | 'sleepNeed' | 'sleepMinutes'> | undefined,
-): { base: number; strain: number; debt: number } {
-  const strain = prev?.strain != null && prev.strain > 10 ? Math.min(45, (prev.strain - 10) * 5) : 0;
-  const debt =
-    prev?.sleepNeed != null && prev.sleepMinutes != null
-      ? Math.min(60, Math.max(0, 0.3 * (prev.sleepNeed - prev.sleepMinutes)))
-      : 0;
-  return { base: profile.sleepNeedHours * 60, strain, debt };
-}
-
-export function sleepNeedMinutes(profile: Profile, prev: DayHistory | undefined): number {
-  const p = sleepNeedParts(profile, prev);
-  return Math.round(p.base + p.strain + p.debt);
-}
+export { sleepNeedMinutes, sleepNeedParts } from './sleep-need';
 
 /** s of data after a sleep's end before it is over: a shorter wake is bridged into the sleep. */
 const OVER_AFTER = 900;
@@ -146,12 +147,15 @@ export function ownedSleeps(
 /** bpm a nap's sleeping HR may sit above the resting reference. */
 const NAP_HR_MARGIN = 12;
 
-/** Drops naps whose sleeping HR sits too far above the resting reference to be sleep. */
+/** Drops naps whose sleeping HR sits too far above the resting reference to be sleep (not the user's own). */
 export function plausibleSleeps(sessions: SleepSession[], restRef: number | null): SleepSession[] {
   return sessions.filter(
-    (s) => !s.isNap || restRef == null || s.restingHr == null || s.restingHr <= restRef + NAP_HR_MARGIN,
+    (s) => s.edited || !s.isNap || restRef == null || s.restingHr == null || s.restingHr <= restRef + NAP_HR_MARGIN,
   );
 }
+
+/** s after a sleep's end the strap's alarm may ring and still be what ended it. */
+const ALARM_AFTER = 900;
 
 export function analyzeDay(input: DayInput): DayResult {
   const { day, dayStart, dayEnd, now, profile, maxHr, history } = input;
@@ -173,12 +177,20 @@ export function analyzeDay(input: DayInput): DayResult {
     window(rr, winFrom, detectTo),
     window(input.gravity, winFrom, detectTo),
   );
-  const sessions = ownedSleeps(
-    detected,
+  const edits = input.sleepEdits ?? [];
+  const sessions = applySleepEdits(
+    ownedSleeps(
+      detected,
+      dayStart,
+      until,
+      (s) => sleepIsOver(s, lastData, input.alarms, input.seenAwakeAt ?? null),
+      // A sleep shown with the user's bounds is not detection's to keep.
+      input.previous?.filter((s) => !s.edited),
+    ),
+    edits,
     dayStart,
     until,
-    (s) => sleepIsOver(s, lastData, input.alarms, input.seenAwakeAt ?? null),
-    input.previous,
+    (start, end, nap) => sessionFromSpan(start, end, input.hr, rr, input.gravity, nap),
   );
 
   // A nap must look like sleep: its sleeping HR close to the person's resting HR. Lying on the
@@ -193,9 +205,19 @@ export function analyzeDay(input: DayInput): DayResult {
   const sleeps = plausible.map((s) => (s === main ? s : { ...s, isNap: true }));
   const napMinutes = sleeps.filter((s) => s.isNap).reduce((m, s) => m + s.asleep, 0);
 
+  // Need: naps since the last night (the day before's afternoon, or a doze before this one) lower it.
   const prev = history[history.length - 1];
-  const sleepNeed = main ? sleepNeedMinutes(profile, prev) : null;
-  const sleepPerformance = main && sleepNeed ? Math.min(1, (main.asleep + napMinutes) / sleepNeed) : null;
+  const recent = input.recentSleeps ?? [];
+  const lastNightEnd = main
+    ? Math.max(main.start - 86400, ...recent.filter((s) => !s.isNap && s.end <= main.start).map((s) => s.end))
+    : 0;
+  const napsBefore = main
+    ? [...recent, ...sleeps]
+        .filter((s) => s.isNap && s.end > lastNightEnd && s.end <= main.start)
+        .reduce((m, s) => m + s.asleep, 0)
+    : 0;
+  const needParts = main ? sleepNeedParts(profile, prev, history, napsBefore) : null;
+  const sleepNeed = needParts ? needTotal(needParts) : null;
 
   const hrvBaseline = rollingBaseline(
     history.map((h) => h.hrv),
@@ -209,13 +231,6 @@ export function analyzeDay(input: DayInput): DayResult {
 
   const hrv = main?.hrv ?? null;
   const restingHr = main?.restingHr ?? null;
-  const recovery = recoveryScore({
-    hrv,
-    restingHr,
-    sleepPerformance,
-    hrvBaseline,
-    rhrBaseline,
-  });
 
   const dayHr = window(input.hr, dayStart, until);
   const rhrForLoad =
@@ -274,13 +289,61 @@ export function analyzeDay(input: DayInput): DayResult {
       ? Math.round(mean(pastAwake)!)
       : (awakeRestHr ?? (restingHr ?? rhrBaseline?.mean ?? rhrForLoad) + 10);
 
+  // Sleep Performance (sleep-score.ts): hours vs. needed, consistency over the last 4 days (naps
+  // included), efficiency, and the share of the sleep in high stress, measured over its own span.
+  const stressBase = rhrBaseline?.mean ?? restingHr;
+  const nightStress =
+    main && stressBase !== null
+      ? stressDay({
+          from: main.start,
+          to: main.end,
+          hr: window(input.hr, main.start, main.end),
+          rr: window(rr, main.start, main.end),
+          gravity: window(input.gravity, main.start, main.end),
+          restingHr: stressBase,
+          stressRef,
+          baselineHrv: hrvBaseline?.mean ?? hrv,
+          maxHr,
+        })
+      : null;
+  const sleepScore: SleepComponents | null =
+    main && sleepNeed
+      ? {
+          hours: hoursVsNeeded(main.asleep, sleepNeed),
+          consistency: sleepConsistency(
+            [...recent, ...sleeps],
+            previousDayStarts(dayStart, CONSISTENCY.days),
+            Math.min(now, until),
+          ),
+          efficiency: Math.round(main.efficiency * 100),
+          stress: nightStress ? sleepStressShare(nightStress) : null,
+        }
+      : null;
+  const sleepPerformance = sleepScore ? sleepPerformanceOf(sleepScore) : null;
+  const recovery = recoveryScore({
+    hrv,
+    restingHr,
+    sleepPerformance: sleepPerformance === null ? null : sleepPerformance / 100,
+    hrvBaseline,
+    rhrBaseline,
+  });
+  const restorative = main ? restorativeOf(main) : null;
+
   const metrics: DayMetrics = {
     day,
     recovery,
     strain: dayStrain,
-    sleepPerformance: sleepPerformance === null ? null : Math.round(sleepPerformance * 100),
+    sleepPerformance,
+    sleepScore,
     sleepNeed,
+    needParts,
     sleepMinutes: main ? Math.round(main.asleep + napMinutes) : null,
+    mainSleep: main ? Math.round(main.asleep) : null,
+    napMinutes: Math.round(napMinutes),
+    // No alarm record (demo, tests): unconstrained.
+    unconstrained: main ? !(input.alarms ?? []).some((a) => a >= main.start && a <= main.end + ALARM_AFTER) : null,
+    restorative: restorative ? Math.round(restorative.minutes) : null,
+    restorativePct: restorative?.pct ?? null,
     hrv,
     restingHr,
     calories: Math.round(calories(loadHr, profile, rhrForLoad, maxHr, until - dayStart, effort)),

@@ -15,6 +15,8 @@ export type SimDay = {
   rhr: number;
   hrv: number;
   workout?: { start: number; minutes: number; intensity: number };
+  /** A still doze in the day (unix s): sleeping HR, no movement. */
+  nap?: { start: number; minutes: number };
 };
 
 export type SimStreams = { hr: HRSample[]; rr: RRSample[]; gravity: GravitySample[]; skin: SkinSample[] };
@@ -159,7 +161,11 @@ export function simulate(plan: SimDay[], until: number, seed = 7): SimStreams {
     let drift = 0;
     while (ts < Math.min(nextBed, until)) {
       const inWorkout = w && ts >= w.start && ts < w.start + w.minutes * 60;
-      if (inWorkout) {
+      const inNap = d.nap && ts >= d.nap.start && ts < d.nap.start + d.nap.minutes * 60;
+      if (inNap) {
+        emit(ts, d.rhr + 5 + gauss(r) * 1.2, 0);
+        ts += 1;
+      } else if (inWorkout) {
         const p = (ts - w.start) / (w.minutes * 60);
         const ramp = Math.min(1, p * 6, (1 - p) * 8);
         const bpm = d.rhr + 25 + (190 - d.rhr - 25) * w.intensity * ramp + gauss(r) * 3;
