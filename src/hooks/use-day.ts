@@ -1,10 +1,11 @@
 import { useEffect, useState } from 'react';
 
+import { completion } from '@/lib/analytics/journal';
 import { mean } from '@/lib/analytics/stats';
 import type { DayMetrics, HRSample, SleepSession, Workout } from '@/lib/analytics/types';
 import { addDays, dayBounds } from '@/lib/dates';
 import { currentDb } from '@/lib/data/repo';
-import { hrRange, journalFor, loadDays, loadDismissed, loadSleeps, loadWorkouts } from '@/lib/db/database';
+import { hrRange, journalFor, loadDays, loadDismissed, loadSleeps, loadTracked, loadWorkouts } from '@/lib/db/database';
 import { useApp } from '@/lib/store';
 
 export type DayData = {
@@ -21,8 +22,9 @@ export type DayData = {
   /** 30-day averages before `day`, for "vs. usual" comparisons. */
   avg30: Partial<Record<'hrv' | 'restingHr' | 'calories' | 'sleepMinutes' | 'strain' | 'recovery', number>>;
   hr: HRSample[];
-  /** Journal answers saved for this day. */
+  /** Tracked journal behaviours answered for this day, out of `journalTotal`. */
   journal: number;
+  journalTotal: number;
 };
 
 const AVG_KEYS = ['hrv', 'restingHr', 'calories', 'sleepMinutes', 'strain', 'recovery'] as const;
@@ -39,13 +41,14 @@ export function useDay(day: string, withHr = false): { data: DayData | null; loa
       setLoading(true);
       const db = await currentDb();
       const weekKeys = Array.from({ length: 7 }, (_, i) => addDays(day, i - 6));
-      const [days, sleeps, workouts, dismissed, history, journal] = await Promise.all([
+      const [days, sleeps, workouts, dismissed, history, journal, tracked] = await Promise.all([
         loadDays(db, weekKeys[0], day),
         loadSleeps(db, day, day),
         loadWorkouts(db, day, day),
         loadDismissed(db, day, day),
         loadDays(db, addDays(day, -30), addDays(day, -1)),
         journalFor(db, day),
+        loadTracked(db),
       ]);
       const [from, to] = dayBounds(day);
       const main = sleeps.find((s) => !s.isNap) ?? null;
@@ -68,7 +71,8 @@ export function useDay(day: string, withHr = false): { data: DayData | null; loa
         weekKeys,
         avg30,
         hr,
-        journal: Object.keys(journal).length,
+        journal: completion(tracked, Object.keys(journal)).done,
+        journalTotal: tracked.length,
       });
       setLoading(false);
     })().catch(() => alive && setLoading(false));

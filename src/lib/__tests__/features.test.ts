@@ -114,16 +114,16 @@ describe('protocol hardening', () => {
 });
 
 describe('journal', () => {
-  test('impact = mean recovery with − without, only with enough answers', () => {
-    const days = Array.from({ length: 8 }, (_, i) => `2026-12-0${i + 1}`);
-    const answers: JournalAnswer[] = days.map((day, i) => ({ day, key: 'alcohol', value: i < 4 ? 1 : 0 }));
+  test('impact = mean recovery with − without, once unlocked', () => {
+    const days = Array.from({ length: 10 }, (_, i) => `2026-12-${String(i + 1).padStart(2, '0')}`);
+    const answers: JournalAnswer[] = days.map((day, i) => ({ day, key: 'alcohol', value: i < 5 ? 1 : 0 }));
     answers.push({ day: days[0], key: 'reading', value: 1 });
-    const outcomes = days.map((day, i) => ({ day, recovery: i < 4 ? 40 : 70, sleepPerformance: 80 }));
-    const imp = journalImpacts(answers, outcomes);
+    const outcomes = days.map((day, i) => ({ day, recovery: i < 5 ? 40 : 70, sleepPerformance: 80 }));
+    const imp = journalImpacts(['alcohol', 'reading'], answers, outcomes, days[9]);
     const alcohol = imp.find((x) => x.key === 'alcohol')!;
     expect(alcohol.recovery).toBe(-30);
     expect(alcohol.sleep).toBe(0);
-    expect(alcohol.yes).toBe(4);
+    expect(alcohol.yes).toBe(5);
     expect(imp.find((x) => x.key === 'reading')!.recovery).toBeNull();
   });
 });

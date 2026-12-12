@@ -90,7 +90,20 @@ CREATE TABLE IF NOT EXISTS workout_label (start INTEGER PRIMARY KEY NOT NULL, en
 ALTER TABLE workout ADD COLUMN hidden INTEGER NOT NULL DEFAULT 0;
 `;
 
-const MIGRATIONS = [
+/**
+ * Customisable journal: follow-up amounts on an answer (`amount`: servings, drinks…; `time`: of the
+ * last one, minutes after midnight), the behaviours the user tracks (in question order, the ten
+ * questions asked so far by default) and the ones they created. Existing answers keep their keys.
+ */
+const MIGRATION_11 = `
+ALTER TABLE journal ADD COLUMN amount REAL;
+ALTER TABLE journal ADD COLUMN time INTEGER;
+CREATE TABLE IF NOT EXISTS journal_tracked (key TEXT PRIMARY KEY NOT NULL, pos INTEGER NOT NULL) WITHOUT ROWID;
+INSERT OR IGNORE INTO journal_tracked (key, pos) VALUES ('alcohol', 0), ('caffeine_late', 1), ('late_meal', 2), ('screens', 3), ('evening_workout', 4), ('stressful_day', 5), ('reading', 6), ('meditation', 7), ('hydrated', 8), ('shared_bed', 9);
+CREATE TABLE IF NOT EXISTS journal_custom (key TEXT PRIMARY KEY NOT NULL, label TEXT NOT NULL, question TEXT NOT NULL, icon TEXT NOT NULL, created INTEGER NOT NULL) WITHOUT ROWID;
+`;
+
+export const MIGRATIONS = [
   MIGRATION_1,
   MIGRATION_2,
   MIGRATION_3,
@@ -101,6 +114,7 @@ const MIGRATIONS = [
   MIGRATION_8,
   MIGRATION_9,
   MIGRATION_10,
+  MIGRATION_11,
 ];
 
 const cache = new Map<string, Promise<DB>>();
@@ -383,7 +397,7 @@ export async function kvSet(db: DB, key: string, value: unknown) {
 
 export async function wipe(db: DB) {
   await db.execAsync(
-    'DELETE FROM hr; DELETE FROM rr; DELETE FROM gravity; DELETE FROM battery; DELETE FROM event; DELETE FROM day_metric; DELETE FROM sleep_session; DELETE FROM workout; DELETE FROM manual_workout; DELETE FROM workout_label; DELETE FROM journal; DELETE FROM skin; DELETE FROM metric; DELETE FROM raw_frame; DELETE FROM kv WHERE key LIKE \'diag%\';',
+    'DELETE FROM hr; DELETE FROM rr; DELETE FROM gravity; DELETE FROM battery; DELETE FROM event; DELETE FROM day_metric; DELETE FROM sleep_session; DELETE FROM workout; DELETE FROM manual_workout; DELETE FROM workout_label; DELETE FROM journal; DELETE FROM journal_tracked; DELETE FROM journal_custom; DELETE FROM skin; DELETE FROM metric; DELETE FROM raw_frame; DELETE FROM kv WHERE key LIKE \'diag%\';',
   );
 }
 
@@ -394,13 +408,75 @@ export async function journalFor(db: DB, day: string): Promise<Record<string, 0 
   return Object.fromEntries(rows.map((r) => [r.key, r.value]));
 }
 
-export async function setJournal(db: DB, day: string, key: string, value: 0 | 1 | null) {
+/** Saves an answer (null: clears it); `amount` / `time` are its optional follow-ups. */
+export async function setJournal(
+  db: DB,
+  day: string,
+  key: string,
+  value: 0 | 1 | null,
+  amount: number | null = null,
+  time: number | null = null,
+) {
   if (value === null) await db.runAsync('DELETE FROM journal WHERE day = ? AND key = ?', day, key);
-  else await db.runAsync('INSERT OR REPLACE INTO journal (day, key, value) VALUES (?, ?, ?)', day, key, value);
+  else
+    await db.runAsync(
+      'INSERT OR REPLACE INTO journal (day, key, value, amount, time) VALUES (?, ?, ?, ?, ?)',
+      day,
+      key,
+      value,
+      amount,
+      time,
+    );
 }
 
-export async function allJournal(db: DB): Promise<{ day: string; key: string; value: 0 | 1 }[]> {
-  return db.getAllAsync('SELECT day, key, value FROM journal ORDER BY day');
+export type JournalRow = { day: string; key: string; value: 0 | 1; amount: number | null; time: number | null };
+
+export async function allJournal(db: DB): Promise<JournalRow[]> {
+  return db.getAllAsync('SELECT day, key, value, amount, time FROM journal ORDER BY day');
+}
+
+/** Tracked behaviour keys, in question order. */
+export async function loadTracked(db: DB): Promise<string[]> {
+  const rows = await db.getAllAsync<{ key: string }>('SELECT key FROM journal_tracked ORDER BY pos, key');
+  return rows.map((r) => r.key);
+}
+
+export async function saveTracked(db: DB, keys: string[]) {
+  await serialWrite(() =>
+    db.withTransactionAsync(async () => {
+      await db.runAsync('DELETE FROM journal_tracked');
+      for (let i = 0; i < keys.length; i++)
+        await db.runAsync('INSERT OR IGNORE INTO journal_tracked (key, pos) VALUES (?, ?)', keys[i], i);
+    }),
+  );
+}
+
+export type CustomBehaviorRow = { key: string; label: string; question: string; icon: string };
+
+export async function loadCustomBehaviors(db: DB): Promise<CustomBehaviorRow[]> {
+  return db.getAllAsync('SELECT key, label, question, icon FROM journal_custom ORDER BY created');
+}
+
+export async function addCustomBehavior(db: DB, b: CustomBehaviorRow, created: number) {
+  await db.runAsync(
+    'INSERT OR REPLACE INTO journal_custom (key, label, question, icon, created) VALUES (?, ?, ?, ?, ?)',
+    b.key,
+    b.label,
+    b.question,
+    b.icon,
+    created,
+  );
+}
+
+/** Deletes a custom behaviour with its answers, and stops tracking it. */
+export async function deleteCustomBehavior(db: DB, key: string) {
+  await serialWrite(() =>
+    db.withTransactionAsync(async () => {
+      await db.runAsync('DELETE FROM journal_custom WHERE key = ?', key);
+      await db.runAsync('DELETE FROM journal_tracked WHERE key = ?', key);
+      await db.runAsync('DELETE FROM journal WHERE key = ?', key);
+    }),
+  );
 }
 
 // ── Technical metrics ────────────────────────────────────────────────────────

@@ -20,7 +20,6 @@ import { useSleepHabits } from '@/hooks/use-tonight';
 import { useUsual } from '@/hooks/use-usual';
 import { unconfirmed, workoutIcon, workoutName } from '@/lib/analytics/activity-view';
 import { clockMinutes, clockOf, lastStress, outlook, tonight, type Tonight } from '@/lib/analytics/home-view';
-import { JOURNAL_QUESTIONS } from '@/lib/analytics/journal';
 import { strainTarget } from '@/lib/analytics/recovery';
 import { STRESS_BUCKET_S, stressLevel } from '@/lib/analytics/stress';
 import { addDays, ago, clock, dayBounds, dayTitle, hhmm, shortDay, todayKey } from '@/lib/dates';
@@ -64,7 +63,7 @@ export default function Home() {
   });
 
   const dial = Math.min(100, (contentW - S.xl * 2) / 3);
-  const open = (path: '/sleep' | '/recovery' | '/strain' | '/stress' | '/journal' | '/health') =>
+  const open = (path: '/sleep' | '/recovery' | '/strain' | '/stress' | '/journal/log' | '/health') =>
     router.push({ pathname: path, params: { day } });
 
   const target = strainTarget(m?.recovery ?? null);
@@ -131,7 +130,7 @@ export default function Home() {
 
       {plan && <TonightTile plan={plan} alarm={alarm.enabled ? (alarm.window ? `Fenêtre ${alarm.window} min` : 'Heure exacte') : null} />}
 
-      <JournalTile answered={data?.journal ?? 0} onPress={() => open('/journal')} />
+      <JournalTile answered={data?.journal ?? 0} total={data?.journalTotal ?? 0} onPress={() => open('/journal/log')} />
 
       <View style={{ flexDirection: 'row', alignItems: 'baseline', marginTop: S.lg }}>
         <Text style={[caps(13), { color: C.text, flex: 1 }]}>Statistiques clés</Text>
@@ -442,7 +441,7 @@ function StressTile({ day, stress, onPress }: { day: string; stress: Parameters<
 function AddButton() {
   const insets = useSafeAreaInsets();
   const actions: { label: string; run: () => void }[] = [
-    { label: 'Remplir le journal', run: () => router.push('/journal') },
+    { label: 'Remplir le journal', run: () => router.push('/journal/log') },
     { label: 'Régler le réveil', run: () => router.push('/alarm') },
     { label: 'Respiration guidée', run: () => router.push('/breathe') },
     { label: 'Fréquence cardiaque en direct', run: () => router.push('/live') },
@@ -620,8 +619,8 @@ function TonightTile({ plan, alarm }: { plan: Tonight; alarm: string | null }) {
   );
 }
 
-function JournalTile({ answered, onPress }: { answered: number; onPress: () => void }) {
-  const done = answered > 0;
+function JournalTile({ answered, total, onPress }: { answered: number; total: number; onPress: () => void }) {
+  const done = total > 0 && answered >= total;
   return (
     <Tile onPress={onPress} style={{ flexDirection: 'row', alignItems: 'center', gap: S.md }}>
       <View style={{ width: 34, height: 34, borderRadius: 8, backgroundColor: done ? `${C.green}22` : 'rgba(255,255,255,0.08)', alignItems: 'center', justifyContent: 'center' }}>
@@ -630,7 +629,7 @@ function JournalTile({ answered, onPress }: { answered: number; onPress: () => v
       <View style={{ flex: 1, gap: 2 }}>
         <Text style={[caps(12), { color: C.text }]}>Journal</Text>
         <Text style={{ color: C.text2, fontSize: 14 }}>
-          {done ? `${answered}/${JOURNAL_QUESTIONS.length} réponses` : '30 secondes pour relier tes habitudes à ta Recovery'}
+          {answered ? `${answered}/${total} réponses` : '30 secondes pour relier tes habitudes à ta Recovery'}
         </Text>
       </View>
       <Icon name="chevron.right" size={13} color={C.text2} />
