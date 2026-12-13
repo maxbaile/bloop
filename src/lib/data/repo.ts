@@ -118,8 +118,8 @@ function lastSeenAwake(): number | null {
   return seenAwakeAt;
 }
 
-/** Bump when the engine gains a metric that past days should get (2: night vitals, 3: HR-anchored R-R, 4: beat continuity, 5: awake-in-bed edges, 3-h night, 6: HR coverage required, 7: workouts need motion, naps need a resting HR, 8: awake stress reference, calories billed on motion, 9: activity HR must drop when the wrist stops, 10: fidgeting is not activity for stress, 11: sleep stages from a model fitted on PSG, 12: awake-in-bed edges by their share of awake blocks, 13: activities and calories from walking minutes, not a moving wrist, 14: activities timed in Live are workouts, billed as effort and kept out of stress; detected activities need 15 min and an activity Strain of 8, as WHOOP, 15: workouts carry the user's answers and learned ones; a drive's HR leaves the day's load, 16: a long motionless stretch at a raised HR (alcohol) is sleep, not lying awake; the first Recovery on the 4th night, 17: WHOOP's sleep: Sleep Performance as a composite (hours vs. needed, consistency over 4 days, efficiency, sleep stress), need with a learned base and nap credit, nightly HRV weighted toward deep sleep and the end of the night (past HRV and Recovery change), the user's sleep edits, 18: sleep stages from a softmax + HMM over drift-robust HR, HR-variability and movement features, fitted on two open Apple Watch datasets (PSG and EEG-headband scored), deep share calibrated to WHOOP-like ~20 %; resting HR as WHOOP's, the deep-sleep HR weighted toward the last deep period (past Recovery changes)). */
-const ANALYTICS_VERSION = 18;
+/** Bump when the engine gains a metric that past days should get (2: night vitals, 3: HR-anchored R-R, 4: beat continuity, 5: awake-in-bed edges, 3-h night, 6: HR coverage required, 7: workouts need motion, naps need a resting HR, 8: awake stress reference, calories billed on motion, 9: activity HR must drop when the wrist stops, 10: fidgeting is not activity for stress, 11: sleep stages from a model fitted on PSG, 12: awake-in-bed edges by their share of awake blocks, 13: activities and calories from walking minutes, not a moving wrist, 14: activities timed in Live are workouts, billed as effort and kept out of stress; detected activities need 15 min and an activity Strain of 8, as WHOOP, 15: workouts carry the user's answers and learned ones; a drive's HR leaves the day's load, 16: a long motionless stretch at a raised HR (alcohol) is sleep, not lying awake; the first Recovery on the 4th night, 17: WHOOP's sleep: Sleep Performance as a composite (hours vs. needed, consistency over 4 days, efficiency, sleep stress), need with a learned base and nap credit, nightly HRV weighted toward deep sleep and the end of the night (past HRV and Recovery change), the user's sleep edits, 18: sleep stages from a softmax + HMM over drift-robust HR, HR-variability and movement features, fitted on two open Apple Watch datasets (PSG and EEG-headband scored), deep share calibrated to WHOOP-like ~20 %; resting HR as WHOOP's, the deep-sleep HR weighted toward the last deep period (past Recovery changes), 19: Strain, workouts and calories against the resting HR baseline, not last night's alone). */
+const ANALYTICS_VERSION = 19;
 
 /** Recompute the last 30 days once after an engine upgrade, else from `fallbackDay`. */
 export async function recomputeAfterUpgrade(fallbackDay: string) {
@@ -194,7 +194,13 @@ export async function saveManualActivity(span: ManualSpan, samples: HRSample[], 
   }
   const db = await openDb('bloop-demo.db');
   const { profile } = getState();
-  const restingHr = (await loadDays(db, day, day))[0]?.restingHr ?? 60;
+  // The same reference as Live: the mean resting HR of the past 30 days, else today's.
+  const past = (await loadDays(db, addDays(day, -30), addDays(day, -1)))
+    .map((d) => d.restingHr)
+    .filter((v): v is number => v !== null);
+  const restingHr = past.length
+    ? past.reduce((a, b) => a + b, 0) / past.length
+    : ((await loadDays(db, day, day))[0]?.restingHr ?? 60);
   const w = manualWorkout(samples, span, restingHr, effectiveMaxHr(profile), profile);
   if (w) await addWorkout(db, day, w);
   bumpData();

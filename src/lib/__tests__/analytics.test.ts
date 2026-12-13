@@ -99,6 +99,29 @@ describe('engine on simulated strap data', () => {
     expect(results[fourth].metrics.baselineStatus).toBe('provisional');
   });
 
+  test("a workout's Strain does not drop after a night at a raised HR", () => {
+    // A workout day with a baseline: raise last night's HR by 15 bpm (alcohol, say) and score again.
+    const i = results.findIndex((r, k) => k >= 4 && k < results.length - 1 && r.truth.workout && r.mainStart);
+    expect(i).toBeGreaterThan(0);
+    const r = results[i];
+    const input = {
+      day: dayKey(new Date(r.truth.dayStart * 1000)),
+      dayStart: r.truth.dayStart,
+      dayEnd: r.truth.dayStart + 86400,
+      now: Math.floor(now.getTime() / 1000),
+      profile: DEFAULT_PROFILE,
+      maxHr: 187,
+      history: history.slice(0, i),
+    };
+    const raised = streams.hr.map((s) => (s.ts >= r.mainStart! && s.ts < r.mainEnd! ? { ...s, bpm: s.bpm + 15 } : s));
+    const base = analyzeDay({ ...input, ...streams });
+    const bad = analyzeDay({ ...input, ...streams, hr: raised });
+    expect(bad.metrics.restingHr!).toBeGreaterThan(base.metrics.restingHr! + 5);
+    const strainOf = (w: { strain: number }[]) => Math.max(...w.map((x) => x.strain));
+    expect(base.workouts.length).toBeGreaterThan(0);
+    expect(strainOf(bad.workouts)).toBe(strainOf(base.workouts));
+  });
+
   test('workout days strain more than rest days', () => {
     const done = results.slice(0, -1); // today is partial
     const wo = done.filter((r) => r.truth.workout).map((r) => r.metrics.strain!);
