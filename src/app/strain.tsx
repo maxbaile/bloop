@@ -129,7 +129,7 @@ export default function StrainScreen() {
                     {unconfirmed(w) ? <Text style={{ color: C.text2 }}>{" · À confirmer"}</Text> : null}
                   </Text>
                   <Text style={{ color: C.text2, fontSize: 12, fontVariant: ["tabular-nums"] }}>
-                    {`${hhmm((w.end - w.start) / 60)} · moy. ${w.avgHr} bpm · ${w.calories} kcal`}
+                    {`${hhmm((w.end - w.start - (w.paused ?? 0)) / 60)} · moy. ${w.avgHr} bpm · ${w.calories} kcal`}
                   </Text>
                 </View>
                 <Text style={{ color: C.text2, fontSize: 12, fontVariant: ["tabular-nums"] }}>

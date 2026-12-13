@@ -103,6 +103,8 @@ export type Workout = {
   zones: number[];
   /** Timed by hand in Live rather than detected. */
   manual?: true;
+  /** Timed session: seconds the user paused it, out of its duration. */
+  paused?: number;
   /** Kind of activity, when the user said (or similar labelled bouts say, `labelled: 'auto'`). */
   type?: ActivityType;
   /** Not an activity (stored apart, kept out of the lists): what it was instead. */
@@ -125,8 +127,11 @@ export type LabelAnswer = { kind: 'activity'; type: ActivityType } | { kind: 'no
  */
 export type WorkoutLabel = LabelAnswer & { start: number; end: number; features: number[] | null; at: number };
 
-/** An activity timed by hand in Live (unix s). `paused`: seconds paused, informative only. */
-export type ManualSpan = { start: number; end: number; paused: number };
+/**
+ * An activity timed by hand in Live (unix s). `paused`: seconds paused; `pauses`: the user's pauses,
+ * [from, to), cut out of its scoring (absent on sessions saved before they were kept: scored whole).
+ */
+export type ManualSpan = { start: number; end: number; paused: number; pauses?: [number, number][] };
 
 export type BaselineStatus = 'calibrating' | 'provisional' | 'trusted';
 

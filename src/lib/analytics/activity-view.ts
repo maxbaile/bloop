@@ -37,16 +37,20 @@ export function answerOf(w: Workout): LabelAnswer | null {
   return null;
 }
 
+/** Name and icon of a session timed in Live before it gets a type (Live, its Live Activity, the day's list). */
+export const TIMED_NAME = 'Séance chronométrée';
+export const UNTYPED_ICON: SFSymbol = 'figure.run';
+
 /** "Marche", else "Séance chronométrée" for a timed one, "Activité" for a detected one. */
 export function workoutName(w: Workout): string {
   const a = answerOf(w);
   if (a) return answerName(a);
-  return w.manual ? 'Séance chronométrée' : 'Activité';
+  return w.manual ? TIMED_NAME : 'Activité';
 }
 
 export function workoutIcon(w: Workout): SFSymbol {
   const a = answerOf(w);
-  return a ? answerIcon(a) : 'figure.run';
+  return a ? answerIcon(a) : UNTYPED_ICON;
 }
 
 /** A detected bout nobody has classified yet: the user is asked about it. */

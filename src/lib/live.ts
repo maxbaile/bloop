@@ -4,10 +4,16 @@
  * into a 5-min trace and, while an activity runs, into its samples. The ticker keeps going
  * while an activity runs even if no screen is watching, so switching tabs loses nothing.
  *
+ * An activity runs on wall-clock time: only the user's Pause pauses it. Neither a suspended ticker
+ * (phone locked, app in the background) nor a lost signal (strap off the wrist, disconnected:
+ * "Signal perdu") stops its clock; they leave holes in its samples, filled afterwards (catch-up,
+ * live-session.ts): from the HR stored in the database in strap mode (live HR written once a
+ * minute, the strap's history at each sync), regenerated in demo mode.
+ *
  * A running activity is saved in `kv` (start, pauses) so an app kill doesn't lose it: the next
- * launch resumes it (restoreActivity), its samples restarting empty. Once ended, it is stored as a
- * timed workout and its day re-scored from the stored HR (saveManualActivity); the kv save is
- * cleared only once the workout is stored.
+ * launch resumes it (restoreActivity) and refills its samples the same way. Once ended, it is
+ * stored as a timed workout over [start, end] minus the user's pauses, its day re-scored from the
+ * stored HR (saveManualActivity); the kv save is cleared only once the workout is stored.
  */
 import { useSyncExternalStore } from 'react';
 
@@ -15,8 +21,23 @@ import { calories, strain } from '@/lib/analytics/strain';
 import type { HRSample, Profile } from '@/lib/analytics/types';
 import { strap } from '@/lib/ble/client';
 import { modeDb, saveManualActivity } from '@/lib/data/repo';
-import { kvGet, kvSet } from '@/lib/db/database';
+import { hrRange, kvGet, kvSet } from '@/lib/db/database';
+import {
+  activeSeconds,
+  counts,
+  demoFill,
+  demoHr as demoSignal,
+  mergeSamples,
+  activeAt,
+  remainingStretches,
+  tickGap,
+  type Pause,
+  type Stretch,
+} from '@/lib/live-session';
 import { getState, log, type Mode } from '@/lib/store';
+
+export { hrZone } from '@/lib/analytics/strain';
+export { activeSeconds } from '@/lib/live-session';
 
 const TRACE_SEC = 300;
 
@@ -24,8 +45,10 @@ export type Activity = {
   start: number;
   /** Set while paused. */
   pausedAt: number | null;
-  /** Seconds spent paused before the current pause. */
+  /** Seconds spent paused before the current pause (sum of `pauses`). */
   pausedSec: number;
+  /** The user's closed pauses, [from, to): left out of the samples and of the stored workout. */
+  pauses: Pause[];
   /** Set once finished. */
   end: number | null;
   samples: HRSample[];
@@ -33,17 +56,17 @@ export type Activity = {
 
 export type Live = { now: number; hr: number | null; trace: HRSample[]; activity: Activity | null };
 
-/** Longest tick gap still counted as tracked time; past it the gap was not measured. */
-const MAX_TICK_GAP = 5;
 /** A strap HR older than this is not a measurement of now (strap off the wrist, stream stalled). */
 const HR_STALE_MS = 5000;
 
 /** kv key of the running activity, in the current mode's database. */
 const RUNNING_KEY = 'liveActivity';
 /** `end`: ended, but not stored as a workout yet (the next launch stores it). */
-type Saved = Pick<Activity, 'start' | 'pausedAt' | 'pausedSec'> & { at: number; end?: number };
-/** Seconds between saves of a running activity: its auto-pauses grow pausedSec on their own. */
+type Saved = Pick<Activity, 'start' | 'pausedAt' | 'pausedSec'> & { at: number; end?: number; pauses?: Pause[] };
+/** Seconds between saves of a running activity (`at`: when it was last seen running). */
 const SAVE_EVERY = 15;
+/** Stored HR is read again for the session's holes this often (s) while some remain. */
+const CATCH_UP_EVERY = 60;
 /** An unfinished activity started longer ago than this is dropped at launch, not resumed. */
 const RESTORE_MAX_AGE = 6 * 3600;
 
@@ -51,37 +74,99 @@ let snap: Live = { now: 0, hr: null, trace: [], activity: null };
 /** Mode the snapshot was collected in: demo and strap samples never mix. */
 let snapMode: Mode | null = null;
 const listeners = new Set<() => void>();
+/** Non-UI followers (the Lock Screen Live Activity): unlike listeners, they don't keep the ticker alive. */
+const observers = new Set<(live: Live) => void>();
+let observerError: string | null = null;
 let timer: ReturnType<typeof setInterval> | null = null;
 
 let savedAt = 0;
+/** Holes of the running activity still to fill from the stored HR (strap mode). */
+let holes: Stretch[] = [];
+let catchingUp = false;
+let caughtUpAt = 0;
+let lastSyncSeen: number | null = null;
+/** Since when the running activity has had no fresh HR ("Signal perdu"), or null. */
+let lostSince: number | null = null;
 /** kv writes chained, so a later state never lands before an earlier one. */
 let saving: Promise<unknown> = Promise.resolve();
 
 const nowSec = () => Math.floor(Date.now() / 1000);
 const running = (a: Activity | null) => !!a && a.end === null && a.pausedAt === null;
 
-/** Active time, pauses excluded. */
-export function activeSeconds(a: Activity, now: number): number {
-  const until = a.end ?? now;
-  const pausedNow = a.pausedAt !== null ? until - a.pausedAt : 0;
-  return Math.max(0, until - a.start - a.pausedSec - pausedNow);
+/** Demo signal: a breathing resting rate, or a session that warms up, rolls and surges. */
+const demoHr = (t: number, a: Activity | null) => demoSignal(t, a && running(a) ? activeSeconds(a, t) : null);
+
+/** Fills the activity's holes with demo samples (demo) or queues them for the stored HR (strap). */
+function fillHoles(a: Activity, stretch: Stretch, mode: Mode, now: number): Activity {
+  if (mode === 'demo') {
+    // Each second as the session was then (active time so far), not as it is now (paused, ended).
+    const filled = demoFill(stretch, (t) => counts(a, t, now), (t) => demoSignal(t, activeAt(a, t)));
+    const samples = mergeSamples(a.samples, filled, () => true);
+    return samples === a.samples ? a : { ...a, samples };
+  }
+  holes.push(stretch);
+  catchUp(mode);
+  return a;
 }
 
-/** Demo signal: a breathing resting rate, or a session that warms up, rolls and surges. */
-function demoHr(t: number, a: Activity | null): number {
-  const noise = Math.random() - 0.5;
-  if (a && running(a)) {
-    const e = activeSeconds(a, t);
-    const effort = 132 + 14 * Math.sin(e / 70) + (e % 300 > 230 ? 22 : 0);
-    const warm = 1 - Math.exp(-e / 45);
-    return Math.round(66 + (effort - 66) * warm + noise * 3);
+/**
+ * Merges the stored HR over the activity's holes into its samples, so Strain, calories, zones and
+ * averages catch up. Never awaited by the tick. Retried every minute while holes remain (live HR is
+ * written once a minute, the strap's history at each sync), until the store covers them or a
+ * history sync ran to completion after them.
+ */
+async function catchUp(mode: Mode) {
+  if (catchingUp || !holes.length) return;
+  catchingUp = true;
+  caughtUpAt = nowSec();
+  const start = snap.activity?.start;
+  const fullSyncAt = getState().lastFullSync ?? 0;
+  const asked = [...holes];
+  try {
+    const from = Math.min(...asked.map((h) => h[0]));
+    const to = Math.max(...asked.map((h) => h[1]));
+    const stored = await hrRange(await modeDb(mode), from, to + 1);
+    const a = snap.activity;
+    // Another activity, or another mode, since: its holes are not these.
+    if (!a || a.start !== start || snapMode !== mode) return;
+    const now = nowSec();
+    const samples = mergeSamples(a.samples, stored, (t) => counts(a, t, now));
+    // Holes found by ticks during the read stay queued.
+    holes = [...remainingStretches(asked, stored, fullSyncAt), ...holes.slice(asked.length)];
+    if (samples !== a.samples) {
+      snap = { ...snap, activity: { ...a, samples } };
+      emit();
+    }
+  } catch (e) {
+    log(`Rattrapage de l’activité échoué : ${(e as Error).message}`);
+  } finally {
+    catchingUp = false;
   }
-  return Math.round(62 + 2 * Math.sin(t / 11) + 2.5 * Math.sin(t / 53) + noise);
 }
 
 function emit() {
   for (const l of listeners) l();
+  for (const o of observers) {
+    try {
+      o(snap);
+    } catch (e) {
+      // Logged once per distinct failure: this runs every second.
+      const message = (e as Error).message;
+      if (message !== observerError) log(`Suivi de l’activité en échec : ${message}`);
+      observerError = message;
+    }
+  }
 }
+
+/** Follows every change of the live snapshot (each tick, start, pause, end) outside React. */
+export function observeLive(o: (live: Live) => void) {
+  observers.add(o);
+  return () => {
+    observers.delete(o);
+  };
+}
+
+export const getLive = (): Live => snap;
 
 function tick() {
   const now = nowSec();
@@ -89,24 +174,34 @@ function tick() {
   if (snapMode !== s.mode) {
     snap = { now: 0, hr: null, trace: [], activity: null };
     snapMode = s.mode;
+    holes = [];
+    lostSince = null;
   }
   let a = snap.activity;
   const fresh = s.worn !== false && s.hrAt !== null && Date.now() - s.hrAt <= HR_STALE_MS;
   const hr = s.mode === 'demo' ? demoHr(now, a) : fresh ? s.hr : null;
-  // Unmeasured time is not tracked time: a suspended ticker (phone locked, app in background) or
-  // no fresh HR (strap off the wrist or disconnected) counts as a pause, or the duration would
-  // outgrow the samples that strain, calories and zones are computed from.
-  const last = a ? Math.max(snap.now, a.start, a.samples.at(-1)?.ts ?? 0) : 0;
-  if (a && running(a)) {
-    const gap = hr == null ? now - last : now - last > MAX_TICK_GAP ? now - last - 1 : 0;
-    if (gap > 0) a = { ...a, pausedSec: a.pausedSec + gap };
+  // The clock runs on: a suspended ticker leaves a hole in the samples, filled from the stored HR
+  // (or the demo signal). No fresh HR (strap off, disconnected) just adds no sample: "Signal perdu".
+  if (a && a.end === null) {
+    const gap = tickGap(snap.now, now, a.start);
+    if (gap) a = fillHoles(a, gap, s.mode, now);
+    // Signal back: the strap may have recorded the lost stretch, the next sync brings it.
+    if (hr == null && running(a)) lostSince ??= now;
+    else if (hr != null && lostSince !== null) {
+      if (lostSince < now) a = fillHoles(a, [lostSince, now - 1], s.mode, now);
+      lostSince = null;
+    }
+    // A sync just finished, or a minute went by: the holes may be in the store now.
+    const synced = s.lastSync !== lastSyncSeen;
+    lastSyncSeen = s.lastSync;
+    if (holes.length && (synced || now - caughtUpAt >= CATCH_UP_EVERY)) catchUp(s.mode);
   }
   const trace = snap.trace.filter((p) => p.ts > now - TRACE_SEC);
   // Demo: start with five minutes already drawn, as if the strap had been streaming.
   if (s.mode === 'demo' && !trace.length) for (let t = now - TRACE_SEC + 1; t < now; t++) trace.push({ ts: t, bpm: demoHr(t, null) });
   if (hr != null) trace.push({ ts: now, bpm: hr });
   let activity = a;
-  if (a && running(a) && hr != null) {
+  if (a && running(a) && hr != null && a.samples.at(-1)?.ts !== now) {
     a.samples.push({ ts: now, bpm: hr });
     activity = { ...a };
   }
@@ -141,7 +236,13 @@ function setActivity(activity: Activity | null) {
 /** Saves the activity (null: clears the save) in the database of the mode it was recorded in. */
 function saveRunning(a: Activity | null, mode: Mode) {
   savedAt = nowSec();
-  const value: Saved | null = a && { start: a.start, pausedAt: a.pausedAt, pausedSec: a.pausedSec, at: savedAt };
+  const value: Saved | null = a && {
+    start: a.start,
+    pausedAt: a.pausedAt,
+    pausedSec: a.pausedSec,
+    pauses: a.pauses,
+    at: savedAt,
+  };
   if (value && a?.end != null) value.end = a.end;
   const write = saving.then(async () => kvSet(await modeDb(mode), RUNNING_KEY, value));
   saving = write.catch((e) => log(`Activité en cours non sauvée : ${(e as Error).message}`));
@@ -157,8 +258,10 @@ function storeEnded(a: Activity & { end: number }, mode: Mode) {
   const flushed = mode === 'strap' ? strap.flushLive() : Promise.resolve();
   flushed
     .then(() => {
+      // A pause still open at the end runs to it.
+      const pauses: Pause[] = a.pausedAt !== null ? [...a.pauses, [a.pausedAt, a.end]] : a.pauses;
       const paused = a.end - a.start - activeSeconds(a, a.end);
-      return saveManualActivity({ start: a.start, end: a.end, paused }, a.samples, mode);
+      return saveManualActivity({ start: a.start, end: a.end, paused, pauses }, a.samples, mode);
     })
     .then(() => {
       // Another activity started since owns the save now, running or ended and still storing.
@@ -169,8 +272,8 @@ function storeEnded(a: Activity & { end: number }, mode: Mode) {
 }
 
 /**
- * At launch: resumes an activity the app was killed during, if it started less than 6 h ago. The
- * time since its last save was not measured by the app: it counts as paused, like a locked phone.
+ * At launch: resumes an activity the app was killed during, if it started less than 6 h ago. Its
+ * clock ran on meanwhile; its samples are refilled from the start (stored HR, or demo signal).
  */
 export async function restoreActivity() {
   const mode = getState().mode;
@@ -178,19 +281,26 @@ export async function restoreActivity() {
   if (!saved || snap.activity) return;
   if (saved.end !== undefined) {
     const { start, pausedAt, pausedSec, end } = saved;
-    return storeEnded({ start, pausedAt, pausedSec, end, samples: [] }, mode);
+    const ended: Activity & { end: number } = { start, pausedAt, pausedSec, pauses: saved.pauses ?? [], end, samples: [] };
+    // Demo scores the workout from its samples: regenerate them (strap scores the stored HR).
+    if (mode === 'demo') ended.samples = fillHoles(ended, [start, end], mode, end).samples;
+    return storeEnded(ended, mode);
   }
   const now = nowSec();
   if (now - saved.start > RESTORE_MAX_AGE) {
     await saveRunning(null, mode);
     return;
   }
-  const dead = saved.pausedAt === null ? Math.max(0, now - saved.at) : 0;
   const { start, pausedAt, pausedSec } = saved;
-  const activity: Activity = { start, pausedAt, pausedSec: pausedSec + dead, end: null, samples: [] };
-  // `now` set so the ticker doesn't count the dead time a second time.
+  holes = [];
+  lostSince = null;
+  const activity: Activity = { start, pausedAt, pausedSec, pauses: saved.pauses ?? [], end: null, samples: [] };
+  // `now` set so the ticker doesn't see the stretch since the start as a hole a second time.
   snap = snapMode === mode ? { ...snap, now, activity } : { now, hr: null, trace: [], activity };
   snapMode = mode;
+  // Samples from the start, so the session's Strain doesn't restart from zero (once in place: the
+  // catch-up only fills the activity on screen).
+  snap = { ...snap, activity: fillHoles(activity, [start, now], mode, now) };
   emit();
   saveRunning(activity, mode);
   ensureTicker();
@@ -201,7 +311,9 @@ export function useLive(): Live {
 }
 
 export function startActivity() {
-  const a: Activity = { start: nowSec(), pausedAt: null, pausedSec: 0, end: null, samples: [] };
+  const a: Activity = { start: nowSec(), pausedAt: null, pausedSec: 0, pauses: [], end: null, samples: [] };
+  holes = [];
+  lostSince = null;
   setActivity(a);
   saveRunning(a, getState().mode);
   ensureTicker();
@@ -211,15 +323,23 @@ export function togglePause() {
   const a = snap.activity;
   if (!a || a.end !== null) return;
   const now = nowSec();
-  const next =
-    a.pausedAt === null ? { ...a, pausedAt: now } : { ...a, pausedAt: null, pausedSec: a.pausedSec + now - a.pausedAt };
+  const next: Activity =
+    a.pausedAt === null
+      ? { ...a, pausedAt: now }
+      : {
+          ...a,
+          pausedAt: null,
+          pausedSec: a.pausedSec + now - a.pausedAt,
+          pauses: [...a.pauses, [a.pausedAt, now]],
+        };
   setActivity(next);
   saveRunning(next, getState().mode);
 }
 
 /**
- * Ends the activity and keeps it as a timed workout over [start, end]. Pauses are stored but not
- * cut out of it: Live pauses whenever the phone is locked, while the strap keeps recording.
+ * Ends the activity and keeps it as a timed workout over [start, end], the user's pauses cut out:
+ * scored from the stored HR (strap; the engine re-scores it as the strap's history comes in) or
+ * from its samples, holes filled (demo).
  */
 export function endActivity() {
   const a = snap.activity;
@@ -253,11 +373,4 @@ export function activityStats(a: Activity, now: number, profile: Profile, restin
     // One sample a second, so the window is the sample count; pause gaps are not billed.
     calories: s.length > 1 ? Math.round(calories(s, profile, restingHr, maxHr, s.length)) : 0,
   };
-}
-
-/** Zone 0–5 by % of max HR (50/60/70/80/90), as WHOOP's live view. */
-export function hrZone(hr: number | null, maxHr: number): number {
-  if (!hr) return 0;
-  const p = hr / maxHr;
-  return p >= 0.9 ? 5 : p >= 0.8 ? 4 : p >= 0.7 ? 3 : p >= 0.6 ? 2 : p >= 0.5 ? 1 : 0;
 }

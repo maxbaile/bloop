@@ -52,6 +52,13 @@ export function strain(hr: HRSample[], restingHr: number, maxHr: number): number
   return Math.min(21, strainFromTrimp(edwardsTrimp(hr, restingHr, maxHr)));
 }
 
+/** Zone 0–5 by % of max HR (50/60/70/80/90), as WHOOP's live view. */
+export function hrZone(hr: number | null, maxHr: number): number {
+  if (!hr) return 0;
+  const p = hr / maxHr;
+  return p >= 0.9 ? 5 : p >= 0.8 ? 4 : p >= 0.7 ? 3 : p >= 0.6 ? 2 : p >= 0.5 ? 1 : 0;
+}
+
 /** Seconds in %HRmax zones 1–5 (50/60/70/80/90 %). */
 export function zoneSeconds(hr: HRSample[], maxHr: number): number[] {
   const z = [0, 0, 0, 0, 0];

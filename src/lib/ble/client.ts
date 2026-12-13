@@ -709,7 +709,7 @@ class StrapClient {
     await this.flushLive();
     if (reason === 'complete' || records > 0) {
       const now = Math.floor(Date.now() / 1000);
-      setState({ lastSync: now });
+      setState({ lastSync: now, ...(reason === 'complete' ? { lastFullSync: now } : {}) });
       await saveSetting('lastSync', now);
       await recompute(oldest !== null ? dayKeyOfTs(oldest) : undefined);
     }

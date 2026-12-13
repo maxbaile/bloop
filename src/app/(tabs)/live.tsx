@@ -393,8 +393,11 @@ function ActivityView({
         >
           {clock(st.seconds)}
         </Text>
-        {paused && !done ? (
-          <Text style={[caps(11), { color: C.text2 }]}>En pause</Text>
+        {!done && (paused || hr == null) ? (
+          // No fresh HR doesn't pause the session: the clock runs on, the HR is filled in later.
+          <Text style={[caps(11), { color: C.text2 }]}>
+            {paused ? "En pause" : "Signal perdu"}
+          </Text>
         ) : null}
       </Pressable>
 

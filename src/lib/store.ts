@@ -30,6 +30,8 @@ export type AppState = {
   /** End of the window behind `liveHrv` (unix s). */
   liveHrvAt: number | null;
   lastSync: number | null;
+  /** When a history sync last ran to completion this run (unix s): the strap's record is in up to then. */
+  lastFullSync: number | null;
   syncing: { records: number } | null;
   /** Records saved by the last finished sync. */
   lastSyncRecords: number | null;
@@ -67,6 +69,7 @@ let state: AppState = {
   liveHrv: null,
   liveHrvAt: null,
   lastSync: null,
+  lastFullSync: null,
   syncing: null,
   lastSyncRecords: null,
   recompute: null,
