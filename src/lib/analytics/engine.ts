@@ -233,9 +233,11 @@ export function analyzeDay(input: DayInput): DayResult {
   const restingHr = main?.restingHr ?? null;
 
   const dayHr = window(input.hr, dayStart, until);
+  // Effort is measured against the usual resting HR (the baseline of past nights), not last night's:
+  // a bad night (alcohol, illness) raises that one value and would shrink every Strain of the day.
   const rhrForLoad =
-    restingHr ??
     (rhrBaseline ? Math.round(rhrBaseline.mean) : null) ??
+    restingHr ??
     Math.round(percentile(dayHr.map((s) => s.bpm), 5) ?? 60);
   const dayGravity = window(input.gravity, dayStart, until);
   const manual = (input.manual ?? []).filter((m) => m.start < until && m.end > dayStart);

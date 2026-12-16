@@ -51,7 +51,8 @@ export default function LiveScreen() {
   const today = useToday();
   const { data } = useDay(today);
   const maxHr = effectiveMaxHr(profile);
-  const restingHr = data?.metrics?.restingHr ?? data?.avg30.restingHr ?? 60;
+  // As the engine's load: the usual resting HR, not last night's alone.
+  const restingHr = data?.avg30.restingHr ?? data?.metrics?.restingHr ?? 60;
   const target = strainTarget(data?.metrics?.recovery ?? null);
   const { width } = useWindowDimensions();
   const contentW = width - S.lg * 2;
