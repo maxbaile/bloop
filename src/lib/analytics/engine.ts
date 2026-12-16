@@ -146,12 +146,20 @@ export function ownedSleeps(
 
 /** bpm a nap's sleeping HR may sit above the resting reference. */
 const NAP_HR_MARGIN = 12;
+/**
+ * Share of a nap's span the stager must score asleep. Sitting still in front of a film is still for
+ * the accelerometer, and the HR margin let it through: 21:58–23:15 at 70–85 bpm became a "nap" with
+ * 4.5 min asleep in 76.5 (6 %), and 23:59–00:42 another with 2 in 43, before the night at 01:43.
+ */
+const NAP_MIN_EFFICIENCY = 0.5;
 
-/** Drops naps whose sleeping HR sits too far above the resting reference to be sleep (not the user's own). */
+/**
+ * Drops naps that are not sleep (not the user's own): sleeping HR too far above the resting
+ * reference, or mostly scored awake.
+ */
 export function plausibleSleeps(sessions: SleepSession[], restRef: number | null): SleepSession[] {
-  return sessions.filter(
-    (s) => s.edited || !s.isNap || restRef == null || s.restingHr == null || s.restingHr <= restRef + NAP_HR_MARGIN,
-  );
+  const hrOk = (s: SleepSession) => restRef == null || s.restingHr == null || s.restingHr <= restRef + NAP_HR_MARGIN;
+  return sessions.filter((s) => s.edited || !s.isNap || (s.efficiency >= NAP_MIN_EFFICIENCY && hrOk(s)));
 }
 
 /** s after a sleep's end the strap's alarm may ring and still be what ended it. */

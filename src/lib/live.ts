@@ -31,6 +31,7 @@ import {
   activeAt,
   remainingStretches,
   tickGap,
+  uncovered,
   type Pause,
   type Stretch,
 } from '@/lib/live-session';
@@ -67,6 +68,8 @@ type Saved = Pick<Activity, 'start' | 'pausedAt' | 'pausedSec'> & { at: number; 
 const SAVE_EVERY = 15;
 /** Stored HR is read again for the session's holes this often (s) while some remain. */
 const CATCH_UP_EVERY = 60;
+/** The 5-min trace is read again from the stored HR this often (s) while it has holes. */
+const TRACE_REFILL_EVERY = 60;
 /** An unfinished activity started longer ago than this is dropped at launch, not resumed. */
 const RESTORE_MAX_AGE = 6 * 3600;
 
@@ -85,6 +88,8 @@ let holes: Stretch[] = [];
 let catchingUp = false;
 let caughtUpAt = 0;
 let lastSyncSeen: number | null = null;
+let traceReading = false;
+let traceReadAt = 0;
 /** Since when the running activity has had no fresh HR ("Signal perdu"), or null. */
 let lostSince: number | null = null;
 /** kv writes chained, so a later state never lands before an earlier one. */
@@ -144,6 +149,31 @@ async function catchUp(mode: Mode) {
   }
 }
 
+/**
+ * Fills the 5-min trace's holes from the stored HR. The live stream skips seconds (a history sync, a
+ * stalled notification, the ticker suspended in the background) that the strap's own record, brought
+ * by the next sync, covers; the trace drew them as breaks. Never awaited by the tick.
+ */
+async function refillTrace(mode: Mode) {
+  if (traceReading) return;
+  traceReading = true;
+  traceReadAt = nowSec();
+  try {
+    const now = nowSec();
+    const stored = await hrRange(await modeDb(mode), now - TRACE_SEC, now + 1);
+    if (snapMode !== mode) return;
+    const trace = mergeSamples(snap.trace, stored, (t) => t > snap.now - TRACE_SEC);
+    if (trace !== snap.trace) {
+      snap = { ...snap, trace };
+      emit();
+    }
+  } catch (e) {
+    log(`Lecture de la FC enregistrée échouée : ${(e as Error).message}`);
+  } finally {
+    traceReading = false;
+  }
+}
+
 function emit() {
   for (const l of listeners) l();
   for (const o of observers) {
@@ -182,6 +212,8 @@ function tick() {
   const hr = s.mode === 'demo' ? demoHr(now, a) : fresh ? s.hr : null;
   // The clock runs on: a suspended ticker leaves a hole in the samples, filled from the stored HR
   // (or the demo signal). No fresh HR (strap off, disconnected) just adds no sample: "Signal perdu".
+  const synced = s.lastSync !== lastSyncSeen;
+  lastSyncSeen = s.lastSync;
   if (a && a.end === null) {
     const gap = tickGap(snap.now, now, a.start);
     if (gap) a = fillHoles(a, gap, s.mode, now);
@@ -192,14 +224,15 @@ function tick() {
       lostSince = null;
     }
     // A sync just finished, or a minute went by: the holes may be in the store now.
-    const synced = s.lastSync !== lastSyncSeen;
-    lastSyncSeen = s.lastSync;
     if (holes.length && (synced || now - caughtUpAt >= CATCH_UP_EVERY)) catchUp(s.mode);
   }
   const trace = snap.trace.filter((p) => p.ts > now - TRACE_SEC);
   // Demo: start with five minutes already drawn, as if the strap had been streaming.
   if (s.mode === 'demo' && !trace.length) for (let t = now - TRACE_SEC + 1; t < now; t++) trace.push({ ts: t, bpm: demoHr(t, null) });
   if (hr != null) trace.push({ ts: now, bpm: hr });
+  if (s.mode !== 'demo' && (synced || now - traceReadAt >= TRACE_REFILL_EVERY) && uncovered([now - TRACE_SEC + 1, now], trace).length) {
+    refillTrace(s.mode);
+  }
   let activity = a;
   if (a && running(a) && hr != null && a.samples.at(-1)?.ts !== now) {
     a.samples.push({ ts: now, bpm: hr });

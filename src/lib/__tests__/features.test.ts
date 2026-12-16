@@ -550,10 +550,17 @@ describe('activity and nap detection', () => {
     expect(detectWorkouts(hr.slice(0, 14 * 60), 55, 187, DEFAULT_PROFILE, swinging, 0)).toEqual([]);
   });
   test('a nap at an awake heart rate is dropped, a real one kept', () => {
-    const s = (restingHr: number, isNap: boolean) => ({ start: restingHr, end: 0, isNap, restingHr }) as unknown as SleepSession;
+    const s = (restingHr: number, isNap: boolean) => ({ start: restingHr, end: 0, isNap, restingHr, efficiency: 0.9 }) as unknown as SleepSession;
     const kept = plausibleSleeps([s(53, false), s(90, true), s(75, true), s(62, true)], 53);
     expect(kept.map((x) => x.restingHr)).toEqual([53, 62]);
     expect(plausibleSleeps([s(90, true)], null).length).toBe(1);
+  });
+  test('a nap mostly scored awake (still in front of a film) is dropped, unless the user made it', () => {
+    const s = (efficiency: number, isNap: boolean, edited?: boolean) =>
+      ({ start: efficiency, end: 0, isNap, restingHr: 60, efficiency, edited }) as unknown as SleepSession;
+    const kept = plausibleSleeps([s(0.06, true), s(0.05, true), s(0.7, true), s(0.3, false), s(0.1, true, true)], 57);
+    expect(kept.map((x) => x.efficiency)).toEqual([0.7, 0.3, 0.1]);
+    expect(plausibleSleeps([s(0.06, true)], null)).toEqual([]);
   });
 });
 
