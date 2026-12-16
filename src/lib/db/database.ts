@@ -114,6 +114,11 @@ const MIGRATION_12 = `
 CREATE TABLE IF NOT EXISTS sleep_edit (id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT NOT NULL, det_start INTEGER, det_end INTEGER, start INTEGER, end INTEGER, nap INTEGER, at INTEGER NOT NULL);
 `;
 
+/** The user's pauses of a timed activity, [[from, to], …] as JSON (null: saved before, scored whole). */
+const MIGRATION_13 = `
+ALTER TABLE manual_workout ADD COLUMN pauses TEXT;
+`;
+
 export const MIGRATIONS = [
   MIGRATION_1,
   MIGRATION_2,
@@ -127,6 +132,7 @@ export const MIGRATIONS = [
   MIGRATION_10,
   MIGRATION_11,
   MIGRATION_12,
+  MIGRATION_13,
 ];
 
 const cache = new Map<string, Promise<DB>>();
@@ -328,17 +334,24 @@ export async function loadDismissed(db: DB, fromDay: string, toDay: string): Pro
 
 export async function addManualWorkout(db: DB, w: ManualSpan) {
   await serialWrite(() =>
-    db.runAsync('INSERT OR REPLACE INTO manual_workout (start, end, paused) VALUES (?, ?, ?)', w.start, w.end, w.paused),
+    db.runAsync(
+      'INSERT OR REPLACE INTO manual_workout (start, end, paused, pauses) VALUES (?, ?, ?, ?)',
+      w.start,
+      w.end,
+      w.paused,
+      w.pauses ? JSON.stringify(w.pauses) : null,
+    ),
   );
 }
 
 /** Timed activities overlapping [from, to). */
 export async function loadManualWorkouts(db: DB, from: number, to: number): Promise<ManualSpan[]> {
-  return db.getAllAsync<ManualSpan>(
-    'SELECT start, end, paused FROM manual_workout WHERE start < ? AND end > ? ORDER BY start',
+  const rows = await db.getAllAsync<Omit<ManualSpan, 'pauses'> & { pauses: string | null }>(
+    'SELECT start, end, paused, pauses FROM manual_workout WHERE start < ? AND end > ? ORDER BY start',
     to,
     from,
   );
+  return rows.map(({ pauses, ...w }) => (pauses ? { ...w, pauses: JSON.parse(pauses) } : w));
 }
 
 export async function deleteManualWorkout(db: DB, start: number) {

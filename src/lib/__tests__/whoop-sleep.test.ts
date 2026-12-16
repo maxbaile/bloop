@@ -510,7 +510,7 @@ describe('sleep edit migration', () => {
     migrate(0, 11);
     raw.exec(`INSERT INTO sleep_session (start, day, json) VALUES (100, '2026-12-10', '{"start":100}')`);
     migrate(11, dbm.MIGRATIONS.length);
-    expect(dbm.MIGRATIONS.length).toBe(12);
+    expect(dbm.MIGRATIONS.length).toBe(13);
     const db = adapter(raw);
     expect((await dbm.loadSleeps(db, '2026-12-10', '2026-12-10')).map((s) => s.start)).toEqual([100]);
     expect(await dbm.loadSleepEdits(db)).toEqual([]);

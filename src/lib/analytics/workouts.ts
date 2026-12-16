@@ -100,11 +100,11 @@ export function detectWorkouts(
 }
 
 /**
- * A session timed by hand in Live, scored from the stored HR over its whole span. Pauses are not
- * cut out: Live also counts the time the phone was locked or the app in the background as paused,
- * while the strap kept recording the effort, and rest between sets is part of a session. Every
- * minute is billed as effort (no walk rule): the user said they were exercising. Null without HR
- * (strap off or not synced yet): a later recompute scores it once the strap's history is in.
+ * A session timed by hand in Live, scored from the stored HR over its span minus the user's pauses
+ * (`pauses`; the only pauses: a locked phone or a lost signal don't pause a session, and rest
+ * between sets is part of it unless the user paused). Every active minute is billed as effort (no
+ * walk rule): the user said they were exercising. Null without HR (strap off or not synced yet): a
+ * later recompute scores it once the strap's history is in.
  */
 export function manualWorkout(
   hr: HRSample[],
@@ -113,8 +113,10 @@ export function manualWorkout(
   maxHr: number,
   profile: Profile,
 ): Workout | null {
-  const bout = window(hr, span.start, span.end);
+  const pauses = span.pauses ?? [];
+  const bout = window(hr, span.start, span.end).filter((s) => !inPauses(pauses, s.ts));
   if (bout.length === 0) return null;
+  const paused = pauses.reduce((sum, [from, to]) => sum + Math.max(0, Math.min(to, span.end) - Math.max(from, span.start)), 0);
   const bpm = bout.map((s) => s.bpm);
   return {
     start: span.start,
@@ -122,11 +124,15 @@ export function manualWorkout(
     avgHr: Math.round(mean(bpm)!),
     maxHr: max(bpm)!,
     strain: Math.round(strain(bout, restingHr, maxHr) * 10) / 10,
-    calories: Math.round(calories(bout, profile, restingHr, maxHr, span.end - span.start)),
+    calories: Math.round(calories(bout, profile, restingHr, maxHr, span.end - span.start - paused)),
     zones: zoneSeconds(bout, maxHr),
     manual: true,
+    ...(paused > 0 ? { paused } : {}),
   };
 }
+
+/** Whether `ts` falls in one of the pauses, [from, to). */
+export const inPauses = (pauses: [number, number][], ts: number) => pauses.some(([from, to]) => ts >= from && ts < to);
 
 /** Manual workouts plus the detected ones that overlap no manual span (the user's timing wins), by start. */
 export function withManual(manual: Workout[], detected: Workout[], spans: ManualSpan[]): Workout[] {

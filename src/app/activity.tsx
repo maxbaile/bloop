@@ -114,7 +114,7 @@ export default function ActivityScreen() {
       />
 
       <Panel style={{ flexDirection: "row", gap: 0 }}>
-        <Stat label="Durée" value={hm((w.end - w.start) / 60)} />
+        <Stat label="Durée" value={hm((w.end - w.start - (w.paused ?? 0)) / 60)} />
         <Stat label="FC moy." value={String(w.avgHr)} unit="bpm" />
         <Stat label="FC max" value={String(w.maxHr)} unit="bpm" />
         <Stat label="Calories" value={w.calories.toLocaleString("fr-FR")} unit="kcal" />

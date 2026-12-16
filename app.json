@@ -56,6 +56,14 @@
         {
           "enableRemoteNotifications": false
         }
+      ],
+      [
+        "expo-widgets",
+        {
+          "bundleIdentifier": "app.bloop.companion.ExpoWidgetsTarget",
+          "groupIdentifier": "group.app.bloop.companion",
+          "frequentUpdates": false
+        }
       ]
     ],
     "experiments": {

@@ -21,7 +21,7 @@ import { hoursVsNeeded, previousDayStarts, restorativeOf, CONSISTENCY, sleepCons
 import { calories, strain, zoneSeconds } from './strain';
 import { max, mean, percentile, window } from './stats';
 import { awakeRestingHr, stressDay } from './stress';
-import { detectWorkouts, manualWorkout, walkingByMinute, withManual } from './workouts';
+import { detectWorkouts, inPauses, manualWorkout, walkingByMinute, withManual } from './workouts';
 import type {
   DayMetrics,
   GravitySample,
@@ -270,7 +270,8 @@ export function analyzeDay(input: DayInput): DayResult {
   // A session timed by hand counts whole: the user said they were exercising (weights barely walk).
   // A drive's seconds, without HR here, are billed at BMR.
   const isWalking = walkingByMinute(dayGravity, dayStart, until);
-  const effort = (ts: number) => isWalking(ts) || manual.some((m) => ts >= m.start && ts < m.end);
+  const effort = (ts: number) =>
+    isWalking(ts) || manual.some((m) => ts >= m.start && ts < m.end && !inPauses(m.pauses ?? [], ts));
 
   // Stress reference: the awake resting HR, averaged over recent days once there are three.
   const awakeRestHr = awakeRestingHr(

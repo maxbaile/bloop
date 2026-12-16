@@ -9,10 +9,10 @@ import { Icon } from '@/components/ui';
 import type { HRSample } from '@/lib/analytics/types';
 import { hrZone } from '@/lib/live';
 import { tracePaths } from '@/lib/live-trace';
-import { C, S } from '@/theme';
+import { C, S, ZONE_COLORS } from '@/theme';
 
 export const HR_BLUE = '#3C8BFF';
-export const ZONE_COLORS = ['#8A96A1', '#3C8BFF', '#16C79A', '#E8913A', '#F2554C'];
+export { ZONE_COLORS };
 const ZONE_RANGES = ['50–60 %', '60–70 %', '70–80 %', '80–90 %', '90–100 %'];
 const GRID = 'rgba(255,255,255,0.05)';
 

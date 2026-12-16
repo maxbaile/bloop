@@ -33,6 +33,9 @@ export const C = {
   avatar: '#4A5258',
 } as const;
 
+/** HR zones 1–5 (50/60/70/80/90 % of max HR): Live tab, zone bars, the Lock Screen Live Activity. */
+export const ZONE_COLORS = ['#8A96A1', '#3C8BFF', '#16C79A', '#E8913A', '#F2554C'];
+
 export const bandColor: Record<RecoveryBand, string> = { green: C.green, yellow: C.yellow, red: C.red };
 export const recoveryColor = (v: number | null) => (v === null ? C.text3 : bandColor[recoveryBand(v)]);
 
