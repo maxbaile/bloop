@@ -20,8 +20,3 @@ Results recorded 2026-12-08:
 - previous rule set: kappa 0.14, 52 % agreement, deep recall 3 %
 - shipped model, leave-one-out: kappa 0.377, 61 % agreement, deep recall 47 %, REM recall 55 %
 - full pipeline (`eval.ts`), in-sample: kappa 0.354
-
-Results recorded 2026-12-18 (full pipeline, `eval.ts`):
-
-- softmax + HMM model: kappa 0.427, 62.3 % agreement, deep precision 52 %
-- with the sleep-onset correction (`DEEP_ONSET`): kappa 0.439, 63.5 % agreement, deep precision 57 %
