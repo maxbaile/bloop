@@ -19,7 +19,7 @@ const TOGGLES: Toggle[] = [
   { key: 'journal', icon: 'book.closed.fill', title: 'Rappel du journal', sub: 'Si tu n’as pas encore répondu' },
   { key: 'activity', icon: 'figure.run', title: 'Activité détectée', sub: 'Durée, Strain et FC d’une séance terminée' },
   { key: 'bedtime', icon: 'moon.zzz.fill', title: 'Heure du coucher', sub: '30 min avant, selon ton besoin et ton réveil' },
-  { key: 'battery', icon: 'battery.25', title: 'Batterie faible', sub: 'Sous 20 %, une fois par recharge' },
+  { key: 'battery', icon: 'battery.25', title: 'Batterie faible', sub: 'Sous 20 %, ou le soir si elle ne tient pas la nuit' },
   { key: 'disconnected', icon: 'antenna.radiowaves.left.and.right.slash', title: 'Bracelet déconnecté', sub: 'Après 30 min sans lien' },
 ];
 

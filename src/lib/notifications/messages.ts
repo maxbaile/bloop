@@ -89,6 +89,34 @@ export const batteryMessage = (pct: number): Message => ({
   url: '/live',
 });
 
+export const batteryTonightMessage = (pct: number, atWake: number): Message => ({
+  title: 'Recharge ton bracelet ce soir',
+  body: `${pct} % restants, environ ${atWake} % à ton réveil : la batterie se clipse sans l’enlever du poignet.`,
+  url: '/live',
+});
+
+/** Below this, %, the strap battery is low. */
+export const BATTERY_LOW = 20;
+/** Strap discharge, % per hour (about 20 % a day measured on a 4.0, rounded up). */
+const BATTERY_DRAIN = 0.9;
+/** The evening heads-up can be sent from this long before bedtime: time left for a charge. */
+const BATTERY_EVENING_S = 4 * 3600;
+
+/** Expected battery at `wake`, %. */
+export const batteryAtWake = (pct: number, now: number, wake: number) =>
+  Math.max(0, Math.round(pct - (BATTERY_DRAIN * (wake - now)) / 3600));
+
+/**
+ * What to say about the strap battery now: 'low' under BATTERY_LOW, 'tonight' in the evening when it
+ * would get there before `wake`, so the warning doesn't come in the middle of the night. Nothing is
+ * sent between `bedtime` and `wake` (unix s): a low battery is then announced after waking.
+ */
+export function batteryAlert(pct: number, now: number, bedtime: number, wake: number): 'low' | 'tonight' | null {
+  if (now >= bedtime && now < wake) return null;
+  if (pct < BATTERY_LOW) return 'low';
+  return now >= bedtime - BATTERY_EVENING_S && now < bedtime && batteryAtWake(pct, now, wake) < BATTERY_LOW ? 'tonight' : null;
+}
+
 /** Delay before warning about a lost strap. */
 export const DISCONNECTED_AFTER_S = 30 * 60;
 
