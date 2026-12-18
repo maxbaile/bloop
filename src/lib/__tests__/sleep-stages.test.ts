@@ -55,7 +55,7 @@ describe('stage model on a synthetic night', () => {
       expect(s.wake).toBeLessThan(0.2);
       expect(s.light).toBeGreaterThan(0.3);
       expect(s.light).toBeLessThan(0.75);
-      // Calibrated toward WHOOP / EEG-headband shares: deep ~20 % of sleep, REM ~20–30 %.
+      // Deep fills about a quarter of this night; the model is calibrated to laboratory shares, not to it.
       expect(s.deep).toBeGreaterThan(0.12);
       expect(s.deep).toBeLessThan(0.32);
       expect(s.rem).toBeGreaterThan(0.1);

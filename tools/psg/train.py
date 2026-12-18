@@ -73,28 +73,32 @@ def train(nights):
     norm = lambda a: np.nan_to_num(np.clip((a - mean) / sd, -CLIP, CLIP), nan=0.0)
     nets = [fit_net(norm(x[ok]), y[ok], s) for s in range(NETS)]
     share = np.bincount(y[ok], minlength=4) / ok.sum()
-    nights = [n for n in nights if not n["short"]]  # transitions and shares come from whole nights
-    y = np.concatenate([n["y"] for n in nights])
-    ok = y >= 0
-    target = np.bincount(y[ok], minlength=4) / ok.sum()
+    short, nights = [n for n in nights if n["short"]], [n for n in nights if not n["short"]]
     trans = np.ones((4, 4))
     for n in nights:
         a, b = n["y"][:-1], n["y"][1:]
         np.add.at(trans, (a[(a >= 0) & (b >= 0)], b[(a >= 0) & (b >= 0)]), 1)
     trans /= trans.sum(1, keepdims=True)
-    # Class offsets: the decoded shares of the training nights match the laboratory's.
-    scores = [np.mean([log_probs(p, norm(n["x"])) for p in nets], 0) for n in nights]
-    offset = -np.log(share)
-    for _ in range(10):
-        paths = [viterbi(SCALE * (s + offset), np.log(trans))[n["y"] >= 0] for s, n in zip(scores, nights)]
-        got = np.bincount(np.concatenate(paths), minlength=4) / ok.sum()
-        offset = offset + 0.7 * np.log((target + 0.005) / (got + 0.005))
+
+    def calibrate(sleeps):
+        """Class offsets that make the decoded stage shares of these sleeps match the laboratory's."""
+        scores = [np.mean([log_probs(p, norm(n["x"])) for p in nets], 0) for n in sleeps]
+        truth = np.concatenate([n["y"] for n in sleeps])
+        target = np.bincount(truth[truth >= 0], minlength=4) / (truth >= 0).sum()
+        offset = -np.log(share)
+        for _ in range(10):
+            paths = [viterbi(SCALE * (s + offset), np.log(trans))[n["y"] >= 0] for s, n in zip(scores, sleeps)]
+            got = np.bincount(np.concatenate(paths), minlength=4) / (truth >= 0).sum()
+            offset = offset + 0.7 * np.log((target + 0.005) / (got + 0.005))
+        return np.round(offset, 4).tolist()
+
     rows = lambda w, b: np.round(np.c_[w.T, b], 4).tolist()
     return {
         "mean": np.round(mean, 4).tolist(),
         "sd": np.round(sd, 4).tolist(),
         "nets": [{"hidden": rows(p[0], p[1]), "out": rows(p[2], p[3])} for p in nets],
-        "offset": np.round(offset, 4).tolist(),
+        "offset": calibrate(nights),
+        "shortOffset": calibrate(short),
         "scale": SCALE,
         "trans": np.round(trans, 5).tolist(),
     }
@@ -117,6 +121,8 @@ export type StageModel = {
   nets: { hidden: number[][]; out: number[][] }[];
   /** Added to the mean log-probability: class prior and share calibration. */
   offset: number[];
+  /** The same, calibrated on short sleeps (naps). */
+  shortOffset: number[];
   scale: number;
   /** P(next epoch's stage | this epoch's stage). */
   trans: number[][];

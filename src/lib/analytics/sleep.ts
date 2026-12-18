@@ -152,7 +152,8 @@ function findRuns(ep: Epoch[], like: boolean[]): Run[] {
  *   over ±2 and ±10 epochs, share of moving epochs, stillness, log time since / until the last
  *   movement; night position: fraction and hours elapsed (and their squares), time since onset;
  *   context: the HR and movement features again, 10 and 30 min before and after the epoch.
- * Stage shares are calibrated to the PSG shares. Scores and limits: docs/SLEEP-MODEL.md.
+ * Naps are not in the dataset: short sleeps cut out of the nights stand in for them.
+ * Stage shares are calibrated to the PSG shares, nights and short sleeps apart. Scores and limits: docs/SLEEP-MODEL.md.
  */
 const STAGES: Stage[] = ['wake', 'light', 'deep', 'rem'];
 /** Standardized features are clipped to ±4 SD: the model must not extrapolate past its data. */
@@ -297,8 +298,8 @@ export function stageFeatures(ep: Epoch[]): number[][] {
 }
 
 /** Emission score per class for one epoch's features: scaled, share-calibrated mean log-probability of the nets. */
-function emission(features: number[]): number[] {
-  const { mean, sd, nets, offset, scale } = STAGE_MODEL;
+function emission(features: number[], offset: number[]): number[] {
+  const { mean, sd, nets, scale } = STAGE_MODEL;
   const z = features.map((v, j) => (Number.isNaN(v) ? 0 : Math.max(-CLIP, Math.min(CLIP, (v - mean[j]) / sd[j]))));
   const sum = [0, 0, 0, 0];
   for (const net of nets) {
@@ -321,7 +322,9 @@ export function stageEpochs(ep: Epoch[]): Stage[] {
   const n = ep.length;
   if (n === 0) return [];
   const feats = stageFeatures(ep);
-  const ll = ep.map((e, i) => (e.hasData ? emission(feats[i]) : STAGES.map((st) => (st === 'wake' ? 0 : -Infinity))));
+  // A nap holds other stage shares than a night, so each has its own calibration.
+  const offset = (n * EPOCH) / 60 < MIN_NIGHT ? STAGE_MODEL.shortOffset : STAGE_MODEL.offset;
+  const ll = ep.map((e, i) => (e.hasData ? emission(feats[i], offset) : STAGES.map((st) => (st === 'wake' ? 0 : -Infinity))));
 
   // Viterbi.
   const lt = STAGE_MODEL.trans.map((row) => row.map(Math.log));
@@ -523,10 +526,11 @@ function summarize(sub: Epoch[], stages: Stage[], hr: HRSample[], rr: RRSample[]
 }
 
 /**
- * A sleep over bounds the user set (sleep-edits.ts): no detection, edge trimming or HR checks, the
- * user's bounds win. Stages, HRV and resting HR from the streams over [start, end); epochs without
- * any data count as light sleep (the user says they slept; the strap can't say how). `isNap` null:
- * by duration, as detection.
+ * A sleep over bounds the user set (sleep-edits.ts): the user's bounds win, with no minimum length or
+ * HR check. Inside them, the still stretches are staged as detection stages them and the rest is awake:
+ * stage features are relative to the sleep, so the active minutes around a loosely bounded nap would
+ * otherwise make it read as awake. Epochs without any data count as light sleep (the user says they
+ * slept; the strap can't say how). `isNap` null: by duration, as detection.
  */
 export function sessionFromSpan(
   start: number,
@@ -538,7 +542,12 @@ export function sessionFromSpan(
 ): SleepSession | null {
   const sub = buildEpochs(start, end, window(hr, start, end), window(grav, start, end));
   if (sub.length === 0) return null;
-  const stages = stageEpochs(sub).map((st, i) => (sub[i].hasData ? st : 'light'));
+  const runs = findRuns(sub, sleepLike(sub)).map((run) => trimAwakeEdges(sub, run));
+  const stages: Stage[] = runs.length ? sub.map(() => 'wake') : stageEpochs(sub);
+  for (const { a, b } of runs) stageEpochs(sub.slice(a, b)).forEach((st, i) => (stages[a + i] = st));
+  sub.forEach((e, i) => {
+    if (!e.hasData) stages[i] = 'light';
+  });
   return summarize(sub, stages, hr, rr, isNap ?? (sub.length * EPOCH) / 60 < MIN_NIGHT);
 }
 
