@@ -135,7 +135,7 @@ Noncommercial 1.0.0; Bloop does not reuse its code and is an independent rewrite
 
 The sleep-stage model is trained on two PhysioNet datasets under the ODC-By 1.0 license: "Motion and heart rate from
 a wrist-worn wearable and labeled sleep from polysomnography" (Walch et al., Sleep 2019) and "bidsleep" (Song et al.).
-The data is not included; only the model weights are. A restricted dataset, DREAMT, is being studied for the next
+The data is not included; only the model weights are. A restricted dataset, DREAMT, serves to test the
 model; nothing trained on it is in this repository. Access, rules and citations: [docs/SLEEP-MODEL.md](docs/SLEEP-MODEL.md).
 
 ## License

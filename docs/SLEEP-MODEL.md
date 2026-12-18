@@ -18,7 +18,6 @@ laboratory polysomnography (sleep-accel) and 24 scored from an EEG headband (bid
   holds through the night, not only at its start.
 - It often finds deep sleep right at sleep onset, where the laboratory finds none, and misses the little that is left
   after the fifth hour.
-- It does not use heart rate variability: neither dataset has beat-to-beat intervals.
 - The script that fitted its weights was not kept, so they cannot be reproduced from this repository.
 
 Read deep and REM minutes as estimates, and prefer trends over single nights.
@@ -31,14 +30,18 @@ sleep ([Lee et al. 2022](https://pubmed.ncbi.nlm.nih.gov/34310277/)), and a wris
 1. Match the stage shares of laboratory polysomnography, not those of another wearable.
 2. Say "light" when the signals are not clear enough for deep or REM.
 3. Use what happens around each epoch, not only the epoch itself.
-4. Use heart rate variability, which the strap provides.
-5. Be reproducible: the training code is published, and scores come from sleepers the model never saw.
+4. Be reproducible: the training code is published, and scores come from sleepers the model never saw.
+
+Heart rate variability is not on this list. The strap provides it, but in our trials on two datasets with beat-to-beat
+intervals (DREAMT and the open [BOAS](https://openneuro.org/datasets/ds005555)) it brought no gain we could tell from
+chance.
 
 ## DREAMT
 
-Point 4 needs laboratory nights recorded with beat-to-beat intervals.
-[DREAMT](https://physionet.org/content/dreamt/) (Duke University, PhysioNet) has 100 of them: an Empatica E4 wristband
-worn during polysomnography, with stages scored by technicians every 30 s.
+[DREAMT](https://physionet.org/content/dreamt/) (Duke University, PhysioNet) holds 100 laboratory nights: an Empatica E4
+wristband worn during polysomnography, with stages scored by technicians every 30 s. It serves as an exam: the model in
+this repository was not trained on it. It reaches κ 0.23 there, and calls 22 % of the recording deep sleep where the
+laboratory found 3 %. In trials, training on DREAMT as well did not help on healthy sleepers.
 
 Its participants are patients of a sleep-disorders laboratory, 56 years old on average, many with sleep apnea. They
 are not typical of every user, so results on DREAMT are reported separately from those on healthy sleepers.
@@ -58,9 +61,8 @@ DREAMT is a restricted-access resource. To use it:
 - Nobody tries to identify a participant.
 - The data is used for research on sleep staging only.
 - Only aggregate results are published, with the code that produced them.
-- **No model trained on DREAMT is published here for now.** The agreement does not say whether trained weights may be
-  shared, so the authors are being asked. Until they agree in writing, the model in this repository is the one
-  described above, trained on open data only.
+- **No model trained on DREAMT is published here.** The agreement does not say whether trained weights may be shared, so
+  the models in this repository are trained on open data only.
 
 ## References
 
