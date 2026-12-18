@@ -87,7 +87,7 @@ export default function RecoveryScreen() {
   const insight =
     rec !== null
       ? recoveryInsight(
-          contribs.map((c) => ({ name: c.name, dev: deviation(c.now, c.usual, c.tol) })),
+          contribs.map((c) => ({ name: c.name, dev: deviation(c.now, c.usual, c.tol), good: c.good })),
           recoveryBand(rec),
         )
       : m?.baselineStatus === "calibrating"
