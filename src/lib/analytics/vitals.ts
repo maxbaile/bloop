@@ -142,6 +142,8 @@ export type VitalStatus = {
 /** Minimum spread of the normal band, per metric (avoids an absurdly tight band). */
 const FLOOR: Record<VitalKey, number> = { restingHr: 3, hrv: 6, respRate: 0.8, skinTemp: 0.3 };
 const MIN_NIGHTS = 4;
+/** Decimals shown. Limits are rounded to them, so that a value equal to the limit on screen is in range. */
+const DIGITS: Record<VitalKey, number> = { restingHr: 0, hrv: 0, respRate: 1, skinTemp: 1 };
 
 /**
  * Normal range = mean ± max(1.5 × SD, floor) of the previous 30 nights. Skin temperature is
@@ -151,13 +153,14 @@ export function vitalStatus(key: VitalKey, value: number | null, history: (numbe
   const h = history.filter((v): v is number => v !== null && Number.isFinite(v)).slice(-30);
   if (h.length < MIN_NIGHTS) return { key, value: key === 'skinTemp' ? null : value, range: null, inRange: null };
   const mean = h.reduce((a, b) => a + b, 0) / h.length;
+  const round = (v: number) => Math.round(v * 10 ** DIGITS[key]) / 10 ** DIGITS[key];
   const sd = Math.sqrt(h.reduce((a, b) => a + (b - mean) ** 2, 0) / Math.max(1, h.length - 1));
   if (key === 'skinTemp') {
-    const half = Math.max(1.5 * sd * SKIN_C_PER_RAW, FLOOR.skinTemp);
+    const half = round(Math.max(1.5 * sd * SKIN_C_PER_RAW, FLOOR.skinTemp));
     const dev = value === null ? null : Math.round((value - mean) * SKIN_C_PER_RAW * 10) / 10;
     return { key, value: dev, range: [-half, half], inRange: dev === null ? null : Math.abs(dev) <= half };
   }
   const half = Math.max(1.5 * sd, FLOOR[key]);
-  const range: [number, number] = [mean - half, mean + half];
+  const range: [number, number] = [round(mean - half), round(mean + half)];
   return { key, value, range, inRange: value === null ? null : value >= range[0] && value <= range[1] };
 }

@@ -270,6 +270,11 @@ describe('health monitor', () => {
     const rhr = vitalStatus('restingHr', 60, [50, 51, 52, 50, 51, 52]);
     expect(rhr.inRange).toBe(false);
     expect(vitalStatus('restingHr', 52, [50, 51, 52, 50, 51, 52]).inRange).toBe(true);
+    // Limits 47.67 and 53.67, shown 48 and 54: 54 is in range, 55 is not.
+    const edge = vitalStatus('restingHr', 54, [50, 51, 51, 50, 51, 51]);
+    expect(edge.range).toEqual([48, 54]);
+    expect(edge.inRange).toBe(true);
+    expect(vitalStatus('restingHr', 55, [50, 51, 51, 50, 51, 51]).inRange).toBe(false);
     const skin = vitalStatus('skinTemp', 846, [826, 826, 826, 826, 826]);
     expect(skin.value).toBe(1); // +20 raw × 0.05 °C
     expect(skin.inRange).toBe(false);
