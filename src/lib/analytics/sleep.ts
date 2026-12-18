@@ -189,6 +189,19 @@ const MODEL = {
   ],
 };
 
+/**
+ * Deep sleep doesn't start at lights out, but the model has no feature for it: a still sleeper whose
+ * HR is easing down reads as deep from the first minutes. On the 31 PSG nights nobody is in deep
+ * sleep in the first 20 min of the detected session (≤ 1 % of epochs), where the model put 8–21 % of
+ * them, and 46 % of the first hour against 27 % in truth. So there is no deep sleep in the first
+ * `none` minutes (same score with 0 to 20), and the deep logit starts `logit` lower and recovers
+ * linearly over `minutes`. The last two chosen on the PSG nights (leave-one-subject-out: the
+ * same pair in 29 of 31 folds), model weights unchanged: full pipeline κ 0.427 → 0.439, first hour
+ * 0.43 → 0.52, deep precision 52 → 57 %, recall 70 → 67 %; better on 21 nights,
+ * worse on 6. It also takes about a tenth off the deep share described above.
+ */
+const DEEP_ONSET = { none: 10, logit: 3, minutes: 45 };
+
 /** Mean (or population SD) of the valid values of xs in [i − h, i + h] (prefix sums: O(n)). */
 function rollStat(xs: number[], h: number, sd = false): number[] {
   const n = xs.length;
@@ -330,8 +343,10 @@ export function stageEpochs(ep: Epoch[]): Stage[] {
   const ll = ep.map((e, i) => {
     if (!e.hasData) return STAGES.map((st) => (st === 'wake' ? 0 : -Infinity));
     const z = feats[i].map((v, j) => (Number.isNaN(v) ? 0 : Math.max(-CLIP, Math.min(CLIP, (v - MODEL.mean[j]) / MODEL.sd[j]))));
-    return MODEL.w.map((w) => {
-      let a = w[F];
+    const min = (i * EPOCH) / 60;
+    const onset = min < DEEP_ONSET.none ? Infinity : DEEP_ONSET.logit * Math.max(0, 1 - min / DEEP_ONSET.minutes);
+    return MODEL.w.map((w, c) => {
+      let a = w[F] - (STAGES[c] === 'deep' ? onset : 0);
       for (let j = 0; j < F; j++) a += w[j] * z[j];
       return a;
     });

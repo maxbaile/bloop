@@ -80,6 +80,15 @@ describe('stage model on a synthetic night', () => {
   });
 });
 
+describe('sleep onset', () => {
+  test('a still sleeper whose HR eases down is not in deep sleep from the first minutes', () => {
+    // Deep-looking from the first epoch: the synthetic night minus its first 10 min of light sleep.
+    const stages = stageEpochs(night(7, 12, 1).slice(20));
+    expect(stages.slice(0, 20)).not.toContain('deep');
+    expect(stages.slice(20, 120)).toContain('deep'); // it still comes, later
+  });
+});
+
 describe('resting HR', () => {
   // 8 h at 1 Hz: light at 70 bpm, an early deep period at 50, a late one at 60.
   const t0 = 1_800_000_000;
