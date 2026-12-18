@@ -74,7 +74,7 @@ All scores are transparent estimates built from published methods; WHOOP's own f
 | Score | Method |
 |---|---|
 | Sleep | Actigraphy (stillness of the gravity vector) confirmed by heart rate. Lying awake at the start or end of the night is trimmed. A sleep of 3 h or more is a night, shorter is a nap; naps at an awake heart rate or mostly scored awake are dropped |
-| Sleep stages | Softmax over 20 per-epoch features (HR relative to rolling baselines, HR variability, wrist movement, position in the night), smoothed by a hidden-Markov transition matrix (Viterbi). Leave-one-subject-out on 31 polysomnography nights: 61 % agreement, Cohen's κ 0.42 (WHOOP's published figure: κ 0.47). See `src/lib/analytics/sleep.ts` and `tools/psg/` |
+| Sleep stages | Softmax over 20 per-epoch features (HR relative to rolling baselines, HR variability, wrist movement, position in the night), smoothed by a hidden-Markov transition matrix (Viterbi). Leave-one-subject-out on 31 polysomnography nights: 61 % agreement, Cohen's κ 0.42 (WHOOP's published figure: κ 0.47). It overestimates deep sleep and is being retrained: see [docs/SLEEP-MODEL.md](docs/SLEEP-MODEL.md) |
 | Sleep performance | Composite like WHOOP's: hours vs. need 60 %, consistency 15 %, efficiency 15 %, sleep stress 10 % (Bloop's weights) |
 | Sleep need | Baseline (profile, then blended with the median of alarm-free nights) + previous day's strain + debt − naps |
 | Night HRV | RMSSD over 5-min windows sliding by 30 s across sleep, weighted towards deep sleep and the end of the night, outliers removed (Tukey on log RMSSD) |
@@ -135,7 +135,8 @@ Noncommercial 1.0.0; Bloop does not reuse its code and is an independent rewrite
 
 The sleep-stage model is trained on two PhysioNet datasets under the ODC-By 1.0 license: "Motion and heart rate from
 a wrist-worn wearable and labeled sleep from polysomnography" (Walch et al., Sleep 2019) and "bidsleep" (Song et al.).
-The data is not included; only the model weights are.
+The data is not included; only the model weights are. A restricted dataset, DREAMT, is being studied for the next
+model; nothing trained on it is in this repository. Access, rules and citations: [docs/SLEEP-MODEL.md](docs/SLEEP-MODEL.md).
 
 ## License
 
