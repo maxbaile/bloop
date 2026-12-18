@@ -16,7 +16,7 @@
  */
 import { cleanRR, rmssdOf } from './hrv';
 import { STAGE_MODEL } from './sleep-model';
-import { mean, median, medianInt, percentile, window } from './stats';
+import { clamp, mean, median, medianInt, percentile, window } from './stats';
 import type { GravitySample, HRSample, RRSample, SleepSession, Stage, StageSegment } from './types';
 
 const EPOCH = 30;
@@ -28,6 +28,8 @@ const GAP = 20 * 60; // s: data gap that breaks a session
 const MIN_NIGHT = 180; // min in bed: a shorter session is a nap (a 47-min doze before bed was taken for the night)
 /** Share of a session's epochs that must carry HR (off-wrist stillness has none). */
 const MIN_HR_COVERAGE = 0.5;
+/** HR samples (1 h at 1 Hz) needed outside the still spells to compare their HR with it. */
+const MIN_ACTIVE_HR = 3600;
 const EDGE_BLOCK = 10; // epochs (5 min) tested at the session edges
 const AWAKE_HR = 1.12; // edge block HR above 112 % of the sleeping HR (and +7 bpm): awake in bed
 const AWAKE_BPM = 7;
@@ -156,6 +158,9 @@ function findRuns(ep: Epoch[], like: boolean[]): Run[] {
  * Stage shares are calibrated to the PSG shares, nights and short sleeps apart. Scores and limits: docs/SLEEP-MODEL.md.
  */
 const STAGES: Stage[] = ['wake', 'light', 'deep', 'rem'];
+/** Minutes in bed up to which a sleep is calibrated as a nap, and from which as a night. */
+const NAP_SHARES = 45;
+const NIGHT_SHARES = 240;
 /** Standardized features are clipped to ±4 SD: the model must not extrapolate past its data. */
 const CLIP = 4;
 /** The first features of an epoch (HR and movement, not night position) are repeated at these offsets, in epochs. */
@@ -318,12 +323,20 @@ function emission(features: number[], offset: number[]): number[] {
   return sum.map((v, c) => scale * (v / nets.length + offset[c]));
 }
 
+/**
+ * Share calibration for a sleep of `minutes` in bed. A nap holds other stages than a night: each has its own,
+ * blended in between, so that a minute more in bed never switches from one to the other.
+ */
+export function shareOffset(minutes: number): number[] {
+  const night = clamp((minutes - NAP_SHARES) / (NIGHT_SHARES - NAP_SHARES), 0, 1);
+  return STAGE_MODEL.offset.map((v, c) => night * v + (1 - night) * STAGE_MODEL.shortOffset[c]);
+}
+
 export function stageEpochs(ep: Epoch[]): Stage[] {
   const n = ep.length;
   if (n === 0) return [];
   const feats = stageFeatures(ep);
-  // A nap holds other stage shares than a night, so each has its own calibration.
-  const offset = (n * EPOCH) / 60 < MIN_NIGHT ? STAGE_MODEL.shortOffset : STAGE_MODEL.offset;
+  const offset = shareOffset((n * EPOCH) / 60);
   const ll = ep.map((e, i) => (e.hasData ? emission(feats[i], offset) : STAGES.map((st) => (st === 'wake' ? 0 : -Infinity))));
 
   // Viterbi.
@@ -362,76 +375,31 @@ function toSegments(ep: Epoch[], stages: Stage[]): StageSegment[] {
   return segs;
 }
 
-/**
- * Resting HR as WHOOP describes it: a dynamic average of the HR during deep (slow-wave) sleep,
- * weighted toward the night's last deep period. 1-min bins inside deep segments (≥ 60 % covered);
- * a bin weighs 1 + late × its position in the night (0 at the start, 1 at the end), times `last`
- * inside the last deep period (the last deep segment of ≥ 5 min); bins outside the interquartile
- * fences (motion, a swallowed artefact) are dropped.
- */
-export const RHR_WEIGHTING = {
-  binS: 60,
-  minCover: 0.6,
-  /** A bin at the night's end weighs 1 + late (3×) one at its start, linearly in between. */
-  late: 2,
-  /** Bins inside the last deep period weigh this many times more. */
-  last: 2,
-  /** Shortest deep segment that counts as the last deep period, s. */
-  minLastS: 300,
-  /** Fewer deep bins than this (10 min): no deep-sleep RHR, the fallback applies. */
-  minBins: 10,
-  fence: 1.5,
-  /**
-   * At most this many bpm above the night's lowest sustained HR (ours): when all the deep sleep sits
-   * early at a raised HR (after alcohol, say), the deep-sleep average alone would read a resting HR
-   * far above anything the night actually settled at.
-   */
-  maxAboveFloor: 8,
-} as const;
+/** Mean HR of each whole bin of `binS` seconds over [from, to), bins under 60 % covered left out. */
+function hrBins(hr: HRSample[], from: number, to: number, binS: number): number[] {
+  const out: number[] = [];
+  for (let t = from; t + binS <= to; t += binS) {
+    const bin = window(hr, t, t + binS);
+    if (bin.length >= 0.6 * binS) out.push(mean(bin.map((x) => x.bpm))!);
+  }
+  return out;
+}
 
 /**
- * Resting HR of a sleep over [from, to): the deep-sleep weighted average (RHR_WEIGHTING) when `segs`
- * carry enough deep sleep, else the lowest sustained HR (minimum of 5-min bin means, bins ≥ 60 %
- * covered): naps, nights without deep sleep or with too little HR in it. The deep-sleep value is
- * capped at that lowest HR + RHR_WEIGHTING.maxAboveFloor.
+ * Resting HR of a night over [from, to): the median of its 1-min HR. WHOOP describes an average over deep
+ * sleep, but a wrist sensor finds deep sleep too loosely to lean on it. On the laboratory nights this median
+ * lands 1.7 bpm from the HR of the sleep scored deep; the former average over the model's own deep sleep
+ * landed 1.9 bpm away, and jumped several bpm when the model found little of it.
  */
-export function restingHrOf(hr: HRSample[], from: number, to: number, segs?: StageSegment[]): number | null {
-  let best: number | null = null;
-  for (let t = from; t + 300 <= to; t += 300) {
-    const bin = window(hr, t, t + 300);
-    if (bin.length < 180) continue;
-    const m = mean(bin.map((x) => x.bpm))!;
-    if (best === null || m < best) best = m;
-  }
-  const floor = best === null ? null : Math.round(best);
-  const deep = (segs ?? []).filter((s) => s.stage === 'deep' && s.end > from && s.start < to);
-  if (deep.length) {
-    const W = RHR_WEIGHTING;
-    const lastDeep = [...deep].reverse().find((d) => d.end - d.start >= W.minLastS) ?? deep[deep.length - 1];
-    const span = Math.max(1, to - from);
-    const bins: { v: number; w: number }[] = [];
-    for (const d of deep) {
-      for (let t = Math.max(from, d.start); t + W.binS <= Math.min(to, d.end); t += W.binS) {
-        const bin = window(hr, t, t + W.binS);
-        if (bin.length < W.minCover * W.binS) continue;
-        const position = (t + W.binS / 2 - from) / span;
-        bins.push({ v: mean(bin.map((x) => x.bpm))!, w: (1 + W.late * position) * (d === lastDeep ? W.last : 1) });
-      }
-    }
-    if (bins.length >= W.minBins) {
-      const vs = bins.map((b) => b.v);
-      const q1 = percentile(vs, 25)!;
-      const q3 = percentile(vs, 75)!;
-      const fence = W.fence * Math.max(1, q3 - q1);
-      const kept = bins.filter((b) => b.v >= q1 - fence && b.v <= q3 + fence);
-      const w = kept.reduce((a, b) => a + b.w, 0);
-      if (w > 0) {
-        const v = Math.round(kept.reduce((a, b) => a + b.v * b.w, 0) / w);
-        return floor === null ? v : Math.min(v, floor + W.maxAboveFloor);
-      }
-    }
-  }
-  return floor;
+export function restingHrOf(hr: HRSample[], from: number, to: number): number | null {
+  const m = median(hrBins(hr, from, to, 60));
+  return m === null ? null : Math.round(m);
+}
+
+/** Lowest sustained HR over [from, to): the minimum of its 5-min means. For naps: too short for a median to settle. */
+export function lowestHrOf(hr: HRSample[], from: number, to: number): number | null {
+  const bins = hrBins(hr, from, to, 300);
+  return bins.length ? Math.round(Math.min(...bins)) : null;
 }
 
 /**
@@ -517,8 +485,7 @@ function summarize(sub: Epoch[], stages: Stage[], hr: HRSample[], rr: RRSample[]
     awake,
     efficiency: inBed > 0 ? asleep / inBed : 0,
     disturbances: interior.filter((s) => s.stage === 'wake').length,
-    // Naps keep the lowest-bin RHR: little or no deep sleep, and nap plausibility compares it with the night's.
-    restingHr: restingHrOf(window(hr, start, end), start, end, isNap ? undefined : segs),
+    restingHr: (isNap ? lowestHrOf : restingHrOf)(window(hr, start, end), start, end),
     hrv: sessionHrv(window(rr, start, end), segs),
     stages: segs,
     isNap,
@@ -560,11 +527,14 @@ export function detectSleep(
 ): SleepSession[] {
   const ep = buildEpochs(from, to, hr, grav);
   if (ep.length === 0) return [];
-  const like = sleepLike(ep);
-  const dayMedianHr = hr.length >= 30 ? medianInt(hr.map((s) => s.bpm)) : null;
+  const runs = findRuns(ep, sleepLike(ep));
+  // Sleeping HR is not above the HR of the active hours. Only theirs, and only with enough of it: compared with
+  // its own HR, or with the other half of a broken night, a restless night worn alone was dropped.
+  const active = hr.filter((s) => !runs.some((r) => s.ts >= ep[r.a].ts && s.ts < ep[r.b - 1].ts + EPOCH));
+  const awakeHr = active.length >= MIN_ACTIVE_HR ? medianInt(active.map((s) => s.bpm)) : null;
 
   const sessions: SleepSession[] = [];
-  for (const raw of findRuns(ep, like)) {
+  for (const raw of runs) {
     const run = trimAwakeEdges(ep, raw);
     const minutes = ((run.b - run.a) * EPOCH) / 60;
     if (minutes < MIN_NAP) continue;
@@ -573,7 +543,7 @@ export function detectSleep(
     // Worn evidence: a strap left on a table is perfectly still but records no HR (hr = 0 is
     // dropped at decode). Without HR on most of the run it is not sleep.
     if (runHr.length < MIN_HR_COVERAGE * sub.length) continue;
-    if (dayMedianHr !== null && runHr.length >= 10 && mean(runHr)! > 1.05 * dayMedianHr) continue;
+    if (awakeHr !== null && runHr.length >= 10 && mean(runHr)! > 1.05 * awakeHr) continue;
 
     sessions.push(summarize(sub, stageEpochs(sub), hr, rr, minutes < MIN_NIGHT));
   }

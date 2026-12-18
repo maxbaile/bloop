@@ -68,3 +68,20 @@ export function medianInt(xs: number[]): number | null {
   }
   return lo;
 }
+
+/**
+ * Highest sustained HR: the highest median over 15 s. One beat misread by the optical sensor is not a
+ * maximum, and the maximum sets the zones, the Strain and the calories of the following days. Falls back
+ * to the highest sample when no 15 s hold at least 3.
+ */
+export function peakHr(hr: { ts: number; bpm: number }[]): number | null {
+  let best = -1;
+  for (let i = 0; i < hr.length; i++) {
+    if (hr[i].bpm <= best) continue; // the best window can always start on a sample at or above its median
+    const w: number[] = [];
+    for (let j = i; j < hr.length && hr[j].ts < hr[i].ts + 15; j++) w.push(hr[j].bpm);
+    if (w.length < 3) continue;
+    best = Math.max(best, w.sort((a, b) => a - b)[(w.length - 1) >> 1]);
+  }
+  return best >= 0 ? best : max(hr.map((s) => s.bpm));
+}

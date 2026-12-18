@@ -19,7 +19,7 @@ import { applySleepEdits } from './sleep-edits';
 import { needTotal, sleepNeedParts } from './sleep-need';
 import { hoursVsNeeded, previousDayStarts, restorativeOf, CONSISTENCY, sleepConsistency, sleepPerformanceOf, sleepStressShare } from './sleep-score';
 import { calories, strain, zoneSeconds } from './strain';
-import { max, mean, percentile, window } from './stats';
+import { mean, peakHr, percentile, window } from './stats';
 import { awakeRestingHr, stressDay } from './stress';
 import { detectWorkouts, inPauses, manualWorkout, walkingByMinute, withManual } from './workouts';
 import type {
@@ -359,7 +359,7 @@ export function analyzeDay(input: DayInput): DayResult {
     restingHr,
     calories: Math.round(calories(loadHr, profile, rhrForLoad, maxHr, until - dayStart, effort)),
     avgHr: bpm.length ? Math.round(mean(bpm)!) : null,
-    maxHr: max(bpm),
+    maxHr: peakHr(loadHr),
     zones: zoneSeconds(loadHr, maxHr),
     baselineStatus: baselineStatus((hrvBaseline?.n ?? 0) + (hrvBaseline && main?.hrv != null ? 1 : 0)),
     nightsOfData,

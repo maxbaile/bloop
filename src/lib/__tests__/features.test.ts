@@ -84,6 +84,28 @@ describe('sleep edges', () => {
 });
 
 describe('sleep worn evidence', () => {
+  test('a night broken by a long awakening keeps its restless half', () => {
+    const t0 = 1_796_000_000;
+    const hr: HRSample[] = [];
+    const g: { ts: number; x: number; y: number; z: number }[] = [];
+    for (let t = 0; t < 8 * 3600; t++) {
+      const up = t >= 3.5 * 3600 && t < 4 * 3600;
+      hr.push({ ts: t0 + t, bpm: up ? 80 : t < 3.5 * 3600 ? 58 : 50 });
+      g.push({ ts: t0 + t, x: up ? Math.sin(t) * 0.3 : 0, y: 0, z: 1 });
+    }
+    const found = detectSleep(t0, t0 + 8 * 3600, hr, [], g);
+    expect(found.reduce((m, s) => m + s.inBed, 0)).toBeGreaterThan(7 * 60);
+  });
+  test('a night worn alone is found, even with a restless half at a higher HR', () => {
+    const t0 = 1_796_000_000;
+    const hr: HRSample[] = [];
+    const g: { ts: number; x: number; y: number; z: number }[] = [];
+    for (let t = 0; t < 7 * 3600; t++) {
+      hr.push({ ts: t0 + t, bpm: t < 4 * 3600 ? 50 : 58 });
+      g.push({ ts: t0 + t, x: 0, y: 0, z: 1 });
+    }
+    expect(detectSleep(t0, t0 + 7 * 3600, hr, [], g).filter((s) => !s.isNap)).toHaveLength(1);
+  });
   test('a still strap without heart rate (off-wrist on a table) is not sleep', () => {
     const t0 = 1_796_000_000;
     const hr: HRSample[] = [];

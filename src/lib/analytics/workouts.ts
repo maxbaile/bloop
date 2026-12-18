@@ -14,7 +14,7 @@
  * replaces the detection over its span (manualWorkout, withManual).
  */
 import { calories, strain, zoneSeconds } from './strain';
-import { lowerBound, max, mean, median, window } from './stats';
+import { lowerBound, mean, median, peakHr, window } from './stats';
 import type { GravitySample, HRSample, ManualSpan, Profile, Workout } from './types';
 
 /**
@@ -90,7 +90,7 @@ export function detectWorkouts(
         start,
         end,
         avgHr: Math.round(mean(bpm)!),
-        maxHr: max(bpm)!,
+        maxHr: peakHr(bout)!,
         strain: Math.round(strain(bout, restingHr, maxHr) * 10) / 10,
         calories: Math.round(calories(bout, profile, restingHr, maxHr, end - start, walkingByMinute(gravity, start, end))),
         zones: zoneSeconds(bout, maxHr),
@@ -122,7 +122,7 @@ export function manualWorkout(
     start: span.start,
     end: span.end,
     avgHr: Math.round(mean(bpm)!),
-    maxHr: max(bpm)!,
+    maxHr: peakHr(bout)!,
     strain: Math.round(strain(bout, restingHr, maxHr) * 10) / 10,
     calories: Math.round(calories(bout, profile, restingHr, maxHr, span.end - span.start - paused)),
     zones: zoneSeconds(bout, maxHr),

@@ -5,7 +5,8 @@ const ids = readdirSync(`${src}/labels`).map((f) => f.split('_')[0]);
 for (const id of ids) {
   const lab = readFileSync(`${src}/labels/${id}_labeled_sleep.txt`, 'utf8').trim().split('\n').map((l) => l.trim().split(/\s+/).map(Number));
   const end = lab[lab.length - 1][0] + 30;
-  const hrRaw = readFileSync(`${src}/heart_rate/${id}_heartrate.txt`, 'utf8').trim().split('\n').map((l) => l.split(',').map(Number)).filter(([t]) => t >= -600 && t < end + 600);
+  const hrRaw = readFileSync(`${src}/heart_rate/${id}_heartrate.txt`, 'utf8').trim().split('\n').map((l) => l.split(',').map(Number)).filter(([t]) => t >= -600 && t < end + 600)
+    .sort((a, b) => a[0] - b[0]).filter((r, i, all) => !i || r[0] > all[i - 1][0]); // some nights repeat readings out of order
   // 1 Hz HR: linear interpolation between readings ≤ 30 s apart (the strap streams 1 Hz).
   const hr: [number, number][] = [];
   for (let i = 1; i < hrRaw.length; i++) {
