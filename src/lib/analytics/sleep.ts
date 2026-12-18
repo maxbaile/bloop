@@ -7,14 +7,15 @@
  *    (> 20 min). HR-confirmed against the day's median. Lying still awake in bed (phone in hand,
  *    before sleep or after waking) is still for the accelerometer: 5-min blocks at the edges whose
  *    HR sits well above the session's sleeping HR are trimmed off. ≥ 3 h = night, else nap.
- * 3. Staging per 30 s epoch: a small softmax + hidden-Markov model over drift-robust HR level,
- *    HR variability, wrist movement and night position, fitted on open wrist datasets scored
- *    against polysomnography and an EEG headband (see stageEpochs).
+ * 3. Staging per 30 s epoch: a small neural network + hidden-Markov model over drift-robust HR level,
+ *    HR variability, wrist movement and night position, fitted on laboratory polysomnography
+ *    (see stageEpochs).
  *
  * EEG-free staging tops out around 65–73 % epoch agreement in the literature: treat stages,
  * especially deep minutes, as estimates.
  */
 import { cleanRR, rmssdOf } from './hrv';
+import { STAGE_MODEL } from './sleep-model';
 import { mean, median, medianInt, percentile, window } from './stats';
 import type { GravitySample, HRSample, RRSample, SleepSession, Stage, StageSegment } from './types';
 
@@ -44,7 +45,7 @@ export type Epoch = {
   hr: number; // mean HR in epoch, NaN if none
 };
 
-function buildEpochs(from: number, to: number, hr: HRSample[], grav: GravitySample[]): Epoch[] {
+export function buildEpochs(from: number, to: number, hr: HRSample[], grav: GravitySample[]): Epoch[] {
   const n = Math.max(0, Math.floor((to - from) / EPOCH));
   const stillCnt = new Float64Array(n);
   const gravCnt = new Float64Array(n);
@@ -136,59 +137,29 @@ function findRuns(ep: Epoch[], like: boolean[]): Run[] {
 }
 
 /**
- * Stage model: a softmax over 20 per-epoch features, smoothed by a hidden-Markov transition matrix
- * (Viterbi). Classes: wake, light (N1+N2), deep (N3), REM. Fitted with our own code and features on
- * two open datasets of Apple Watch HR + accelerometer recordings, both on PhysioNet under the Open
- * Data Commons Attribution License 1.0 (attribution: cite the dataset):
- *   - "sleep-accel", Walch et al., Sleep 2019: 31 nights scored from polysomnography (PSG);
- *   - "bidsleep", Song et al., PhysioNet 2026 / IEEE TBME 2026: one night from each of 24 of its 47
- *     healthy adults, scored by a sleep expert from a Dreem 2 EEG headband (not full PSG).
- * Features (HR is the epoch mean of the 1 Hz stream; R-R is not used: neither dataset has it):
+ * Stage model: a small neural network (two nets of one hidden layer, their log-probabilities averaged)
+ * over per-epoch features, smoothed by a hidden-Markov transition matrix (Viterbi). Classes: wake,
+ * light (N1+N2), deep (N3), REM. The weights are in sleep-model.ts, written by tools/psg/train.py.
+ *
+ * Trained only on nights scored by a technician from laboratory polysomnography (PSG): "sleep-accel",
+ * Walch et al., Sleep 2019, on PhysioNet under the ODC-By 1.0 license (attribution: cite the dataset).
+ * Features (HR is the epoch mean of the 1 Hz stream; the dataset has no R-R, so HRV is not used):
  *   HR level, relative to a rolling baseline so a slow drift (alcohol, a late fever) doesn't read
  *   as a stage: HR (±5 epochs) − median over ±30 min / − median over ±1 h / − minimum over ±30 min,
  *   HR (±20 epochs) − median over ±30 min, percentile among ±1 h, and the 10- vs 30-min HR trend
  *   (all over the residual SD); HR variability: log SD of HR over ±3, ±10 and ±30 epochs and of HR
  *   around its 10-epoch trend (z-scored over the session); wrist movement: log mean gravity change
  *   over ±2 and ±10 epochs, share of moving epochs, stillness, log time since / until the last
- *   movement; night position: fraction and hours elapsed (and their squares).
- * Stage shares are calibrated, on purpose, to WHOOP-like levels rather than to PSG: the class
- * offsets are set so that, inside the session, the PSG nights come out at wake 9 / light 52 /
- * deep 20 / REM 19 %. Deep sleep is ~22 % of sleep, as in the headband labels (23–25 %) and WHOOP's
- * reports (~21–24 %), where PSG N3 is ~15 %; REM stays near PSG's level.
- * Scores: leave-one-subject-out on the 31 PSG nights (each night scored by a model fitted without
- * its subject; the headband nights stay in training), over every scored epoch of the recording
- * (epochs outside the detected session count as wake): 61.4 % agreement, Cohen's κ 0.42; recall
- * wake 65 / light 63 / deep 68 / REM 51 %, precision 35 / 74 / 51 / 64 %. Calibrated to the PSG
- * shares instead, the same model scores 63.4 %, κ 0.43 (deep recall 56 %, precision 60 %): the
- * WHOOP-like deep share costs ~0.01 κ and labels some PSG light sleep as deep. The previous model
- * (diagonal Gaussians over 4 session-z-scored features, same protocol): 59.3 %, κ 0.36, deep
- * recall 43 %, REM 53 %; per night, κ +0.05 ± 0.02 (better on 22 of 31 nights). On the headband
- * nights (8-fold by subject): κ 0.40 against 0.32 for the previous model. Literature reference:
- * WHOOP's own 4-stage κ 0.47 against PSG (Miller et al. 2020).
+ *   movement; night position: fraction and hours elapsed (and their squares), time since onset;
+ *   context: the HR and movement features again, 10 and 30 min before and after the epoch.
+ * Stage shares are calibrated to the PSG shares. Scores and limits: docs/SLEEP-MODEL.md.
  */
 const STAGES: Stage[] = ['wake', 'light', 'deep', 'rem'];
-/** Standardized features are clipped to ±4 SD: a linear model must not extrapolate past its data. */
+/** Standardized features are clipped to ±4 SD: the model must not extrapolate past its data. */
 const CLIP = 4;
-const MODEL = {
-  /** Feature standardization (training mean and SD). */
-  mean: [0.1279, 0.0918, 1.7711, 0.1268, 0.496, -0.0014, -0.0064, -0.0069, -0.0044, -0.0076, -5.1738, -4.9234, 0.0588, 0.9663, 2.7528, 2.7495, 0.4984, 0.3301, 3.3655, 1.5709],
-  sd: [0.9965, 1.0018, 1.4155, 0.6193, 0.2811, 0.6565, 0.9954, 0.9943, 0.9927, 0.995, 0.8979, 0.7785, 0.0817, 0.0766, 1.2685, 1.2615, 0.2859, 0.2943, 2.0935, 1.589],
-  /** Softmax weights per class (wake, light, deep, REM); last column: intercept with offsets folded in. */
-  w: [
-    [0.2615, -0.1559, -0.0729, 0.0786, -0.0492, -0.0276, 0.1373, -0.1015, 0.219, 0.047, -0.2609, 0.2111, 0.3872, -0.3838, -0.6161, 0.1783, -1.4223, 1.4155, -1.0908, 0.9572, 0.8516],
-    [0.2032, -0.1918, -0.1374, -0.028, -0.1707, -0.1211, -0.1053, 0.0329, 0.0019, 0.0614, 0.1035, -0.0452, 0.0407, 0.1524, -0.2084, 0.2787, -0.1314, -0.074, 0.6161, -0.1273, 2.1557],
-    [0.4559, -0.5009, 0.286, -0.1572, -0.1343, 0.0167, -0.4299, -0.303, -0.2646, -0.0922, 0.3516, 0.0626, -0.2401, 0.1218, 0.7976, -0.3481, 0.5396, -0.5935, -0.2182, -0.5634, 0.7719],
-    [-0.7858, 0.736, -0.033, 0.0925, 0.3335, 0.1365, 0.3924, 0.3698, 0.0642, -0.0095, -0.2037, -0.2306, -0.2154, 0.1427, -0.0688, -0.1148, 0.8042, -0.5674, 0.6627, -0.1937, 0.9849],
-  ],
-  /** P(next epoch's stage | this epoch's stage). */
-  trans: [
-    [0.8345, 0.153, 0.0028, 0.0097],
-    [0.0197, 0.9499, 0.013, 0.0174],
-    [0.0088, 0.0284, 0.9603, 0.0024],
-    [0.0073, 0.0325, 0.0009, 0.9592],
-  ],
-};
-
+/** The first features of an epoch (HR and movement, not night position) are repeated at these offsets, in epochs. */
+const CONTEXT = [-20, 20, -60, 60];
+const CONTEXT_FEATURES = 16;
 /** Mean (or population SD) of the valid values of xs in [i − h, i + h] (prefix sums: O(n)). */
 function rollStat(xs: number[], h: number, sd = false): number[] {
   const n = xs.length;
@@ -292,7 +263,7 @@ export function stageFeatures(ep: Epoch[]): number[][] {
     if (moved[i]) last = i;
     until[i] = Math.log1p(Math.min(120, last - i));
   }
-  return ep.map((_, i) => {
+  const own = ep.map((_, i) => {
     const pos = n > 1 ? i / (n - 1) : 0;
     const hours = (i * EPOCH) / 3600;
     return [
@@ -316,29 +287,44 @@ export function stageFeatures(ep: Epoch[]): number[][] {
       pos * pos,
       hours,
       Math.min(hours, 9) ** 2 / 10,
+      Math.exp(-i / 20),
+      Math.exp(-i / 60),
+      Math.max(0, 1 - i / 90),
     ];
   });
+  // Past the ends of the session, the context is its first or last epoch.
+  return own.map((f, i) => [...f, ...CONTEXT.flatMap((d) => own[Math.max(0, Math.min(n - 1, i + d))].slice(0, CONTEXT_FEATURES))]);
+}
+
+/** Emission score per class for one epoch's features: scaled, share-calibrated mean log-probability of the nets. */
+function emission(features: number[]): number[] {
+  const { mean, sd, nets, offset, scale } = STAGE_MODEL;
+  const z = features.map((v, j) => (Number.isNaN(v) ? 0 : Math.max(-CLIP, Math.min(CLIP, (v - mean[j]) / sd[j]))));
+  const sum = [0, 0, 0, 0];
+  for (const net of nets) {
+    // One row per unit: its weights, then its bias.
+    const layer = (rows: number[][], x: number[]) =>
+      rows.map((w) => {
+        let a = w[x.length];
+        for (let j = 0; j < x.length; j++) a += w[j] * x[j];
+        return a;
+      });
+    const logit = layer(net.out, layer(net.hidden, z).map(Math.tanh));
+    const top = Math.max(...logit);
+    const norm = top + Math.log(logit.reduce((a, v) => a + Math.exp(v - top), 0));
+    logit.forEach((v, c) => (sum[c] += v - norm));
+  }
+  return sum.map((v, c) => scale * (v / nets.length + offset[c]));
 }
 
 export function stageEpochs(ep: Epoch[]): Stage[] {
   const n = ep.length;
   if (n === 0) return [];
   const feats = stageFeatures(ep);
-  const F = MODEL.mean.length;
-  // Emission score per class: the softmax logit (the log-sum-exp is common to the classes, so
-  // Viterbi doesn't need it); `w[F]` holds the intercept, the class-prior and share offsets folded in.
-  const ll = ep.map((e, i) => {
-    if (!e.hasData) return STAGES.map((st) => (st === 'wake' ? 0 : -Infinity));
-    const z = feats[i].map((v, j) => (Number.isNaN(v) ? 0 : Math.max(-CLIP, Math.min(CLIP, (v - MODEL.mean[j]) / MODEL.sd[j]))));
-    return MODEL.w.map((w) => {
-      let a = w[F];
-      for (let j = 0; j < F; j++) a += w[j] * z[j];
-      return a;
-    });
-  });
+  const ll = ep.map((e, i) => (e.hasData ? emission(feats[i]) : STAGES.map((st) => (st === 'wake' ? 0 : -Infinity))));
 
   // Viterbi.
-  const lt = MODEL.trans.map((row) => row.map(Math.log));
+  const lt = STAGE_MODEL.trans.map((row) => row.map(Math.log));
   let dp = ll[0].slice();
   const back: Int8Array[] = [];
   for (let i = 1; i < n; i++) {
