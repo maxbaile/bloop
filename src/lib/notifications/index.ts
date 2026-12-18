@@ -20,7 +20,10 @@ import { getState, log } from '@/lib/store';
 import {
   activityMessage,
   BEDTIME_LEAD_MIN,
+  batteryAlert,
+  batteryAtWake,
   batteryMessage,
+  batteryTonightMessage,
   bedtimeFor,
   bedtimeMessage,
   DISCONNECTED_AFTER_S,
@@ -166,18 +169,36 @@ export async function refreshJournalReminder() {
   await post(journalMessage, Math.floor(at.getTime() / 1000), ID.journal);
 }
 
-/** Low strap battery: once per discharge, re-armed when charging or back above 30 %. */
+/** Next wake time: the alarm's within a day, else 08:00. */
+function wakeTime(now: Date): number {
+  const alarm = nextWake(getState().alarm, now);
+  const s = now.getTime() / 1000;
+  if (alarm !== null && alarm - s <= 24 * 3600) return alarm;
+  const d = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 8, 0, 0);
+  if (d.getTime() <= now.getTime()) d.setDate(d.getDate() + 1);
+  return Math.floor(d.getTime() / 1000);
+}
+
+/**
+ * Low strap battery, or one that won't last the night: once per discharge, re-armed when charging or
+ * back above BATTERY_REARM (well over the levels the evening warning is sent at).
+ */
+const BATTERY_REARM = 50;
 export async function onBattery(pct: number, charging: boolean) {
   if (!active()) return;
   const done = await sent();
-  if (charging || pct >= 30) {
+  if (charging || pct >= BATTERY_REARM) {
     if (done.battery) await markSent({ battery: false });
     return;
   }
-  if (pct < 20 && !done.battery && settings().battery) {
-    await post(batteryMessage(pct));
-    await markSent({ battery: true });
-  }
+  if (done.battery || !settings().battery) return;
+  const date = new Date();
+  const now = date.getTime() / 1000;
+  const wake = wakeTime(date);
+  const alert = batteryAlert(pct, now, bedtimeFor(wake, getState().profile.sleepNeedHours * 60), wake);
+  if (!alert) return;
+  await post(alert === 'low' ? batteryMessage(pct) : batteryTonightMessage(pct, batteryAtWake(pct, now, wake)));
+  await markSent({ battery: true });
 }
 
 /** Strap lost: pre-schedule the warning (fires even if iOS suspends Bloop), cancelled on reconnect. */

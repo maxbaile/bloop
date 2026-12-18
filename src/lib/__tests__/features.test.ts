@@ -5,7 +5,7 @@ import { DEFAULT_ALARM, goodMomentToWake, nextWake, wakeToArm } from '@/lib/alar
 import { journalImpacts, type JournalAnswer } from '@/lib/analytics/journal';
 import { ACTIVITY, awakeRestingHr, NO_DATA, stressDay, stressLevel, stressValue } from '@/lib/analytics/stress';
 import { DEFAULT_PROFILE, type GravitySample, type HRSample, type SleepSession } from '@/lib/analytics/types';
-import { activityMessage, bedtimeFor, bedtimeMessage, morningMessage } from '@/lib/notifications/messages';
+import { activityMessage, batteryAlert, batteryAtWake, bedtimeFor, bedtimeMessage, morningMessage } from '@/lib/notifications/messages';
 import { setAlarmPayload } from '@/lib/protocol/commands';
 import { anchorLive, anchorRR } from '@/lib/analytics/hrv';
 import { detectSleep } from '@/lib/analytics/sleep';
@@ -16,7 +16,7 @@ import { plausibleSleeps, sleepNeedParts } from '@/lib/analytics/engine';
 import { detectWorkouts, MIN_BOUT_STRAIN, walkingByMinute } from '@/lib/analytics/workouts';
 import { clockOf, lastStress, outlook, tonight, usualWake } from '@/lib/analytics/home-view';
 import { breakdownCounts, periodAverage, periodRange, rangeLabel, trendPoints } from '@/lib/analytics/trend-view';
-import { deviation, recoveryInsight } from '@/lib/analytics/recovery-view';
+import { type Deviation, deviation, recoveryInsight } from '@/lib/analytics/recovery-view';
 import { calories, zoneSeconds } from '@/lib/analytics/strain';
 import { buildFrame } from '@/lib/protocol/framing';
 import { parseFrame } from '@/lib/protocol/parse';
@@ -188,6 +188,20 @@ describe('notifications', () => {
     const wake = new Date(2026, 11, 9, 7, 0).getTime() / 1000;
     expect(new Date(bedtimeFor(wake, 480) * 1000)).toEqual(new Date(2026, 11, 8, 22, 45));
     expect(bedtimeMessage(wake, 480).body).toContain('22:45');
+  });
+
+  test('battery: low by day, ahead of a night it will not last, never during the night', () => {
+    const at = (day: number, h: number, m = 0) => new Date(2026, 11, day, h, m).getTime() / 1000;
+    const bedtime = at(18, 1);
+    const wake = at(18, 9);
+    expect(batteryAtWake(24, at(17, 21), wake)).toBe(13);
+    expect(batteryAlert(24, at(17, 21), bedtime, wake)).toBe('tonight');
+    expect(batteryAlert(24, at(17, 15), bedtime, wake)).toBeNull(); // too early to plan the night
+    expect(batteryAlert(60, at(17, 21), bedtime, wake)).toBeNull(); // lasts the night
+    expect(batteryAlert(19, at(17, 15), bedtime, wake)).toBe('low');
+    expect(batteryAlert(19, at(18, 2), bedtime, wake)).toBeNull(); // asleep
+    expect(batteryAlert(12, at(18, 9, 1), at(19, 1), at(19, 9))).toBe('low'); // after waking
+    expect(batteryAtWake(3, at(17, 21), wake)).toBe(0);
   });
 
   test('activity summary', () => {
@@ -426,31 +440,24 @@ describe('sleep and recovery views', () => {
     ).toBe(
       "Ta performance sommeil est suffisante, mais peut encore s'améliorer : une meilleure régularité du sommeil pourrait t'aider à atteindre un sommeil optimal.",
     );
-    expect(
-      recoveryInsight(
-        [
-          { name: 'ta VFC', dev: deviation(124, 100, 5) },
-          { name: 'ta FCR', dev: deviation(49, 49, 1) },
-          { name: 'ta fréquence respiratoire', dev: 'usual' },
-          { name: 'ta performance sommeil', dev: null },
-        ],
-        'green',
-      ),
-    ).toBe(
-      'Ta VFC est élevée tandis que ta FCR et ta fréquence respiratoire sont dans leurs plages habituelles, il en résulte une récupération plus élevée.',
+    const vfc = (dev: Deviation | null) => ({ name: 'ta VFC', dev, good: 'up' as const });
+    const fcr = (dev: Deviation | null) => ({ name: 'ta FCR', dev, good: 'down' as const });
+    const resp = (dev: Deviation | null) => ({ name: 'ta fréquence respiratoire', dev, good: null });
+    const perf = (dev: Deviation | null) => ({ name: 'ta performance sommeil', dev, good: 'up' as const });
+    expect(recoveryInsight([vfc(deviation(124, 100, 5)), fcr(deviation(49, 49, 1)), resp('usual'), perf(null)], 'green')).toBe(
+      'Ta VFC est élevée tandis que ta FCR est dans sa plage habituelle, il en résulte une récupération plus élevée.',
     );
-    expect(
-      recoveryInsight(
-        [
-          { name: 'ta VFC', dev: 'usual' },
-          { name: 'ta fréquence respiratoire', dev: 'low' },
-          { name: 'ta performance sommeil', dev: 'low' },
-        ],
-        'yellow',
-      ),
-    ).toBe(
-      'Ta fréquence respiratoire et ta performance sommeil sont basses tandis que ta VFC est dans sa plage habituelle, il en résulte une récupération moyenne.',
+    // Breathing rate is not part of Recovery; a good night is not why it is low.
+    expect(recoveryInsight([vfc('low'), fcr('high'), resp('low'), perf('high')], 'red')).toBe(
+      'Ta FCR est élevée et ta VFC est basse, il en résulte une récupération plus basse, malgré ta performance sommeil élevée.',
     );
+    expect(recoveryInsight([vfc('usual'), fcr('low'), resp('low'), perf('low')], 'yellow')).toBe(
+      'Ta FCR et ta performance sommeil sont basses tandis que ta VFC est dans sa plage habituelle, il en résulte une récupération moyenne.',
+    );
+    expect(recoveryInsight([vfc('usual'), fcr('usual'), resp(null), perf('high')], 'red')).toBe(
+      'Ta VFC et ta FCR sont dans leurs plages habituelles, il en résulte une récupération plus basse, malgré ta performance sommeil élevée.',
+    );
+    expect(recoveryInsight([vfc(null), resp('low')], 'green')).toBe('Il en résulte une récupération plus élevée.');
   });
 });
 
