@@ -1,8 +1,10 @@
 /// <reference types="bun" />
 import { describe, expect, test } from 'bun:test';
 
-import { restingHrOf, stageEpochs, type Epoch } from '../analytics/sleep';
-import type { HRSample, StageSegment } from '../analytics/types';
+import { lowestHrOf, restingHrOf, shareOffset, stageEpochs, type Epoch } from '../analytics/sleep';
+import { STAGE_MODEL } from '../analytics/sleep-model';
+import { peakHr } from '../analytics/stats';
+import type { HRSample } from '../analytics/types';
 
 /** Deterministic noise in [−1, 1]. */
 function noise(seed: number) {
@@ -55,7 +57,7 @@ describe('stage model on a synthetic night', () => {
       expect(s.wake).toBeLessThan(0.2);
       expect(s.light).toBeGreaterThan(0.3);
       expect(s.light).toBeLessThan(0.75);
-      // Calibrated toward WHOOP / EEG-headband shares: deep ~20 % of sleep, REM ~20–30 %.
+      // Deep fills about a quarter of this night; the model is calibrated to laboratory shares, not to it.
       expect(s.deep).toBeGreaterThan(0.12);
       expect(s.deep).toBeLessThan(0.32);
       expect(s.rem).toBeGreaterThan(0.1);
@@ -81,43 +83,46 @@ describe('stage model on a synthetic night', () => {
 });
 
 describe('resting HR', () => {
-  // 8 h at 1 Hz: light at 70 bpm, an early deep period at 50, a late one at 60.
   const t0 = 1_800_000_000;
   const H = 3600;
-  const early: [number, number] = [t0 + 0.5 * H, t0 + 1.5 * H];
-  const late: [number, number] = [t0 + 5 * H, t0 + 5 * H + 40 * 60];
-  const inside = (t: number, [a, b]: [number, number]) => t >= a && t < b;
-  const hr: HRSample[] = Array.from({ length: 8 * H }, (_, i) => {
-    const ts = t0 + i;
-    return { ts, bpm: inside(ts, early) ? 50 : inside(ts, late) ? 60 : 70 };
-  });
-  const seg = (stage: StageSegment['stage'], start: number, end: number): StageSegment => ({ stage, start, end });
-  const segs = [
-    seg('light', t0, early[0]),
-    seg('deep', ...early),
-    seg('light', early[1], late[0]),
-    seg('deep', ...late),
-    seg('light', late[1], t0 + 8 * H),
-  ];
+  // 8 h at 1 Hz: 3 h at 50 bpm, then 5 h at 56.
+  const hr: HRSample[] = Array.from({ length: 8 * H }, (_, i) => ({ ts: t0 + i, bpm: i < 3 * H ? 50 : 56 }));
 
-  test('is the deep-sleep HR, weighted toward the last deep period', () => {
-    const rhr = restingHrOf(hr, t0, t0 + 8 * H, segs)!;
-    expect(rhr).toBeGreaterThan(55); // nearer the last deep period's 60 than the early one's 50
-    expect(rhr).toBeLessThan(60);
+  test('is the median of the night', () => {
+    expect(restingHrOf(hr, t0, t0 + 8 * H)).toBe(56);
+    expect(lowestHrOf(hr, t0, t0 + 8 * H)).toBe(50);
   });
-  test('falls back to the lowest 5-min HR without deep sleep', () => {
-    const noDeep = segs.map((s) => ({ ...s, stage: 'light' as const }));
-    expect(restingHrOf(hr, t0, t0 + 8 * H, noDeep)).toBe(50);
-    expect(restingHrOf(hr, t0, t0 + 8 * H)).toBe(50);
+  test('an awakening or a burst of misread beats does not move it', () => {
+    const awake = hr.map((s) => (s.ts >= t0 + 4 * H && s.ts < t0 + 5 * H ? { ...s, bpm: 95 } : s));
+    const misread = hr.map((s) => (s.ts >= t0 + 2 * H && s.ts < t0 + 2 * H + 600 ? { ...s, bpm: 30 } : s));
+    expect(restingHrOf(awake, t0, t0 + 8 * H)).toBe(56);
+    expect(restingHrOf(misread, t0, t0 + 8 * H)).toBe(56);
   });
-  test('stays within a few bpm of the night floor when deep sleep sits at a raised HR', () => {
-    // Only the early deep period, at 80 bpm, over a night that settles at 50: capped at 50 + 8.
-    const raised = hr.map((s) => (inside(s.ts, early) ? { ...s, bpm: 80 } : inside(s.ts, late) ? { ...s, bpm: 50 } : s));
-    const earlyOnly = segs.map((s) => (s.start === late[0] ? { ...s, stage: 'light' as const } : s));
-    expect(restingHrOf(raised, t0, t0 + 8 * H, earlyOnly)).toBe(58);
+  test('is null without HR, and leaves out minutes with too little of it', () => {
+    expect(restingHrOf([], t0, t0 + 8 * H)).toBeNull();
+    const sparse = hr.filter((s) => s.ts < t0 + 3 * H || s.ts % 60 < 10);
+    expect(restingHrOf(sparse, t0, t0 + 8 * H)).toBe(50);
   });
-  test('falls back when deep sleep holds too little HR', () => {
-    const sparse = hr.filter((s) => !inside(s.ts, early) && !inside(s.ts, late));
-    expect(restingHrOf(sparse, t0, t0 + 8 * H, segs)).toBe(70);
+});
+
+describe('peak HR', () => {
+  const at = (bpm: (i: number) => number, n = 600): HRSample[] => Array.from({ length: n }, (_, i) => ({ ts: 1_800_000_000 + i, bpm: bpm(i) }));
+
+  test('ignores a few misread beats, keeps a sustained effort', () => {
+    expect(peakHr(at((i) => (i >= 100 && i < 105 ? 215 : 120)))).toBe(120);
+    expect(peakHr(at((i) => (i >= 100 && i < 130 ? 180 : 120)))).toBe(180);
+  });
+  test('uses the highest sample when the stream is too sparse, null without HR', () => {
+    expect(peakHr([{ ts: 0, bpm: 90 }, { ts: 60, bpm: 110 }])).toBe(110);
+    expect(peakHr([])).toBeNull();
+  });
+});
+
+describe('nap and night calibration', () => {
+  test('goes from one to the other without a step', () => {
+    const at = Array.from({ length: 600 }, (_, m) => shareOffset(m));
+    expect(at[20]).toEqual(STAGE_MODEL.shortOffset);
+    expect(at[480]).toEqual(STAGE_MODEL.offset);
+    for (let m = 1; m < at.length; m++) at[m].forEach((v, c) => expect(Math.abs(v - at[m - 1][c])).toBeLessThan(0.02));
   });
 });
