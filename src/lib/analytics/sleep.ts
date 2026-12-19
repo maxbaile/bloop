@@ -6,7 +6,8 @@
  * 2. Sessions: sleep-like runs, bridging brief awakenings (≤ 15 min), broken by data gaps
  *    (> 20 min). HR-confirmed against the day's median. Lying still awake in bed (phone in hand,
  *    before sleep or after waking) is still for the accelerometer: 5-min blocks at the edges whose
- *    HR sits well above the session's sleeping HR are trimmed off. ≥ 3 h = night, else nap.
+ *    HR sits well above the session's sleeping HR are trimmed off. Two real sleeps less than 1 h apart
+ *    are then one sleep with an awakening. ≥ 3 h = night, else nap.
  * 3. Staging per 30 s epoch: a small neural network + hidden-Markov model over drift-robust HR level,
  *    HR variability, wrist movement and night position, fitted on laboratory polysomnography
  *    (see stageEpochs).
@@ -38,6 +39,8 @@ const MAX_STILL_AWAKE = 12; // edge blocks (1 h): a longer, motionless "awake" s
 const MOTIONLESS = 0.95; // block share of still seconds that rules out lying awake (phone, fidgeting)
 const STILL_SHARE = 0.6; // share of motionless blocks that makes a long edge stretch sleep
 const MIN_NAP = 20; // min
+const JOIN_GAP = 120; // epochs (1 h): two sleeps closer than this are one sleep with an awakening
+const JOIN_ASLEEP = 60; // min asleep on each side to join them: a doze on the sofa is not the start of the night
 
 export type Epoch = {
   ts: number;
@@ -136,6 +139,27 @@ function findRuns(ep: Epoch[], like: boolean[]): Run[] {
   }
   if (cur) runs.push({ a: cur.a, b: lastSleep + 1 });
   return runs;
+}
+
+const asleepMinutes = (stages: Stage[]) => (stages.filter((s) => s !== 'wake').length * EPOCH) / 60;
+
+/**
+ * Joins trimmed runs that are one sleep with an awakening in between, so that it is staged as a whole: the
+ * second half of a night, staged alone, reads as the start of another. A hand resting on the chest is enough to
+ * break a run: breathing moves the wrist by 0.01–0.03 g for as long as it stays there. Both sides must be real
+ * sleep, as staged alone: the still evening hour before bed is not part of the night.
+ */
+function joinBroken(ep: Epoch[], runs: Run[]): Run[] {
+  const out: (Run & { asleep: number })[] = [];
+  for (const run of runs) {
+    const asleep = asleepMinutes(stageEpochs(ep.slice(run.a, run.b)));
+    const last = out[out.length - 1];
+    if (last && run.a - last.b <= JOIN_GAP && Math.min(last.asleep, asleep) >= JOIN_ASLEEP) {
+      last.b = run.b;
+      last.asleep += asleep;
+    } else out.push({ a: run.a, b: run.b, asleep });
+  }
+  return out;
 }
 
 /**
@@ -509,7 +533,7 @@ export function sessionFromSpan(
 ): SleepSession | null {
   const sub = buildEpochs(start, end, window(hr, start, end), window(grav, start, end));
   if (sub.length === 0) return null;
-  const runs = findRuns(sub, sleepLike(sub)).map((run) => trimAwakeEdges(sub, run));
+  const runs = joinBroken(sub, findRuns(sub, sleepLike(sub)).map((run) => trimAwakeEdges(sub, run)));
   const stages: Stage[] = runs.length ? sub.map(() => 'wake') : stageEpochs(sub);
   for (const { a, b } of runs) stageEpochs(sub.slice(a, b)).forEach((st, i) => (stages[a + i] = st));
   sub.forEach((e, i) => {
@@ -533,21 +557,19 @@ export function detectSleep(
   const active = hr.filter((s) => !runs.some((r) => s.ts >= ep[r.a].ts && s.ts < ep[r.b - 1].ts + EPOCH));
   const awakeHr = active.length >= MIN_ACTIVE_HR ? medianInt(active.map((s) => s.bpm)) : null;
 
-  const sessions: SleepSession[] = [];
-  for (const raw of runs) {
-    const run = trimAwakeEdges(ep, raw);
-    const minutes = ((run.b - run.a) * EPOCH) / 60;
-    if (minutes < MIN_NAP) continue;
+  const sleeps = runs.map((raw) => trimAwakeEdges(ep, raw)).filter((run) => {
+    if (((run.b - run.a) * EPOCH) / 60 < MIN_NAP) return false;
     const sub = ep.slice(run.a, run.b);
     const runHr = valid(sub.map((e) => e.hr));
     // Worn evidence: a strap left on a table is perfectly still but records no HR (hr = 0 is
     // dropped at decode). Without HR on most of the run it is not sleep.
-    if (runHr.length < MIN_HR_COVERAGE * sub.length) continue;
-    if (awakeHr !== null && runHr.length >= 10 && mean(runHr)! > 1.05 * awakeHr) continue;
-
-    sessions.push(summarize(sub, stageEpochs(sub), hr, rr, minutes < MIN_NIGHT));
-  }
-  return sessions;
+    if (runHr.length < MIN_HR_COVERAGE * sub.length) return false;
+    return awakeHr === null || runHr.length < 10 || mean(runHr)! <= 1.05 * awakeHr;
+  });
+  return joinBroken(ep, sleeps).map(({ a, b }) => {
+    const sub = ep.slice(a, b);
+    return summarize(sub, stageEpochs(sub), hr, rr, (sub.length * EPOCH) / 60 < MIN_NIGHT);
+  });
 }
 
 const valid = (xs: number[]) => xs.filter((v) => !Number.isNaN(v));

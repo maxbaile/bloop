@@ -96,6 +96,34 @@ describe('sleep worn evidence', () => {
     const found = detectSleep(t0, t0 + 8 * 3600, hr, [], g);
     expect(found.reduce((m, s) => m + s.inBed, 0)).toBeGreaterThan(7 * 60);
   });
+  test('a hand on the chest, moved by breathing, does not cut a night in two', () => {
+    const t0 = 1_796_000_000;
+    const hr: HRSample[] = [];
+    const g: { ts: number; x: number; y: number; z: number }[] = [];
+    for (let t = 0; t < 10 * 3600; t++) {
+      const up = t >= 8.5 * 3600;
+      const breathing = t >= 3.5 * 3600 && t < 4 * 3600;
+      hr.push({ ts: t0 + t, bpm: up ? 90 : 58 + Math.round(3 * Math.sin(t / 900)) });
+      g.push({ ts: t0 + t, x: up ? Math.sin(t) * 0.3 : breathing ? Math.sin(t * 1.5) * 0.013 : 0, y: 0, z: 1 });
+    }
+    const found = detectSleep(t0, t0 + 10 * 3600, hr, [], g);
+    expect(found).toHaveLength(1);
+    expect(found[0].isNap).toBe(false);
+    expect(found[0].inBed).toBeGreaterThan(8 * 60);
+  });
+  test('a short doze before bed stays apart from the night', () => {
+    const t0 = 1_796_000_000;
+    const hr: HRSample[] = [];
+    const g: { ts: number; x: number; y: number; z: number }[] = [];
+    for (let t = 0; t < 9 * 3600; t++) {
+      const up = (t >= 2700 && t < 2700 + 2400) || t >= 8.5 * 3600;
+      hr.push({ ts: t0 + t, bpm: up ? 85 : 58 });
+      g.push({ ts: t0 + t, x: up ? Math.sin(t) * 0.3 : 0, y: 0, z: 1 });
+    }
+    const nights = detectSleep(t0, t0 + 9 * 3600, hr, [], g).filter((s) => !s.isNap);
+    expect(nights).toHaveLength(1);
+    expect(nights[0].start).toBeGreaterThan(t0 + 2700 + 1200);
+  });
   test('a night worn alone is found, even with a restless half at a higher HR', () => {
     const t0 = 1_796_000_000;
     const hr: HRSample[] = [];
@@ -196,7 +224,7 @@ describe('notifications', () => {
     const m = morningMessage({ ...base, recovery: 74, sleepPerformance: 92, sleepMinutes: 432 });
     expect(m!.title).toBe('Recovery 74 % · verte');
     expect(m!.body).toContain('VFC 61 ms');
-    expect(m!.body).toContain('objectif de Strain 14–18');
+    expect(m!.body).toContain('objectif de Strain : 14 à 18');
     expect(m!.url).toBe('/recovery');
   });
 
@@ -465,24 +493,24 @@ describe('sleep and recovery views', () => {
         { level: 'low', better: 'une meilleure régularité du sommeil' },
       ]),
     ).toBe(
-      "Ta performance sommeil est suffisante, mais peut encore s'améliorer : une meilleure régularité du sommeil pourrait t'aider à atteindre un sommeil optimal.",
+      "Ta performance de sommeil est suffisante, mais peut encore s'améliorer : une meilleure régularité du sommeil pourrait t'aider à atteindre un sommeil optimal.",
     );
     const vfc = (dev: Deviation | null) => ({ name: 'ta VFC', dev, good: 'up' as const });
     const fcr = (dev: Deviation | null) => ({ name: 'ta FCR', dev, good: 'down' as const });
     const resp = (dev: Deviation | null) => ({ name: 'ta fréquence respiratoire', dev, good: null });
-    const perf = (dev: Deviation | null) => ({ name: 'ta performance sommeil', dev, good: 'up' as const });
+    const perf = (dev: Deviation | null) => ({ name: 'ta performance de sommeil', dev, good: 'up' as const });
     expect(recoveryInsight([vfc(deviation(124, 100, 5)), fcr(deviation(49, 49, 1)), resp('usual'), perf(null)], 'green')).toBe(
       'Ta VFC est élevée tandis que ta FCR est dans sa plage habituelle, il en résulte une récupération plus élevée.',
     );
     // Breathing rate is not part of Recovery; a good night is not why it is low.
     expect(recoveryInsight([vfc('low'), fcr('high'), resp('low'), perf('high')], 'red')).toBe(
-      'Ta FCR est élevée et ta VFC est basse, il en résulte une récupération plus basse, malgré ta performance sommeil élevée.',
+      'Ta FCR est élevée et ta VFC est basse, il en résulte une récupération plus basse, malgré ta performance de sommeil élevée.',
     );
     expect(recoveryInsight([vfc('usual'), fcr('low'), resp('low'), perf('low')], 'yellow')).toBe(
-      'Ta FCR et ta performance sommeil sont basses tandis que ta VFC est dans sa plage habituelle, il en résulte une récupération moyenne.',
+      'Ta FCR et ta performance de sommeil sont basses tandis que ta VFC est dans sa plage habituelle, il en résulte une récupération moyenne.',
     );
     expect(recoveryInsight([vfc('usual'), fcr('usual'), resp(null), perf('high')], 'red')).toBe(
-      'Ta VFC et ta FCR sont dans leurs plages habituelles, il en résulte une récupération plus basse, malgré ta performance sommeil élevée.',
+      'Ta VFC et ta FCR sont dans leurs plages habituelles, il en résulte une récupération plus basse, malgré ta performance de sommeil élevée.',
     );
     expect(recoveryInsight([vfc(null), resp('low')], 'green')).toBe('Il en résulte une récupération plus élevée.');
   });
