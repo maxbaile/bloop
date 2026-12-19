@@ -18,6 +18,7 @@ const FS = 4;
 const WINDOW_S = 120;
 const MIN_HZ = 0.1;
 const MAX_HZ = 0.45;
+const FINE_HZ = 0.002;
 
 /** Breathing rate (breaths/min) of one window of R-R intervals in ms, or null if unclear. */
 export function windowRespRate(rrMs: number[]): number | null {
@@ -48,11 +49,7 @@ export function windowRespRate(rrMs: number[]): number | null {
   // Power at each frequency (0.01 Hz steps) of the Hann-windowed series. A rotating phasor
   // replaces per-sample trig: this runs for every 2-min window of every night.
   for (let i = 0; i < n; i++) x[i] *= 0.5 - 0.5 * Math.cos((2 * Math.PI * i) / (n - 1));
-  let best = 0;
-  let bestF = 0;
-  let total = 0;
-  for (let k = Math.round(MIN_HZ * 100); k <= Math.round(MAX_HZ * 100); k++) {
-    const f = k / 100;
+  const power = (f: number) => {
     const step = (2 * Math.PI * f) / FS;
     const cs = Math.cos(step);
     const sn = Math.sin(step);
@@ -67,15 +64,30 @@ export function windowRespRate(rrMs: number[]): number | null {
       s = s * cs + c * sn;
       c = c2;
     }
-    const p = re * re + im * im;
+    return re * re + im * im;
+  };
+  let best = 0;
+  let coarse = 0;
+  let total = 0;
+  for (let k = Math.round(MIN_HZ * 100); k <= Math.round(MAX_HZ * 100); k++) {
+    const p = power(k / 100);
     total += p;
     if (p > best) {
       best = p;
-      bestF = f;
+      coarse = k / 100;
     }
   }
   // Confident only when one frequency clearly dominates the band.
   if (total === 0 || best / total < 0.25) return null;
+  // 0.01 Hz is 0.6 breaths/min: one step could put a night out of its normal range. Refined around the peak.
+  let bestF = coarse;
+  for (let k = -4; k <= 4; k++) {
+    const p = power(coarse + k * FINE_HZ);
+    if (p > best) {
+      best = p;
+      bestF = coarse + k * FINE_HZ;
+    }
+  }
   return bestF * 60;
 }
 

@@ -280,6 +280,10 @@ describe('health monitor', () => {
       expect(Math.abs(windowRespRate(tachogram(br, 120).map((b) => b.ms))! - br)).toBeLessThan(0.8);
     }
     expect(nightRespRate(tachogram(14, 1800), 0, 1800)).toBeCloseTo(14, 0);
+    // Finer than the 0.6 /min of the 0.01 Hz scan.
+    for (const br of [13.5, 14.1, 14.7]) {
+      expect(Math.abs(nightRespRate(tachogram(br, 1800), 0, 1800)! - br)).toBeLessThan(0.2);
+    }
     let seed = 7;
     const noise = Array.from({ length: 120 }, () => {
       seed = (seed * 16807) % 2147483647;
