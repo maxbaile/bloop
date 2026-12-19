@@ -50,7 +50,7 @@ export function highStressShare(
 
 export type SleepFactor = { level: SleepLevel | null; better: string };
 
-/** "Ta performance sommeil est suffisante, mais peut encore s'améliorer : …" */
+/** "Ta performance de sommeil est suffisante, mais peut encore s'améliorer : …" */
 export function sleepInsight(level: SleepLevel, factors: SleepFactor[]): string {
   const rank = { low: 0, ok: 1, optimal: 2 } as const;
   const weakest = factors
@@ -58,12 +58,12 @@ export function sleepInsight(level: SleepLevel, factors: SleepFactor[]): string 
     .sort((a, b) => rank[a.level] - rank[b.level])[0];
   if (level === 'optimal')
     return weakest
-      ? `Ta performance sommeil est optimale. Pour la garder, vise ${weakest.better}.`
-      : 'Ta performance sommeil est optimale : tu as dormi ce dont ton corps avait besoin.';
+      ? `Ta performance de sommeil est optimale. Pour la garder, vise ${weakest.better}.`
+      : 'Ta performance de sommeil est optimale : tu as dormi ce dont ton corps avait besoin.';
   const start =
     level === 'ok'
-      ? "Ta performance sommeil est suffisante, mais peut encore s'améliorer"
-      : 'Ta performance sommeil est insuffisante';
+      ? "Ta performance de sommeil est suffisante, mais peut encore s'améliorer"
+      : 'Ta performance de sommeil est insuffisante';
   return weakest
     ? `${start} : ${weakest.better} pourrait t'aider à atteindre un sommeil optimal.`
     : `${start} : dors plus longtemps pour couvrir ton besoin de sommeil.`;

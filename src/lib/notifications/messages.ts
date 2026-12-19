@@ -39,7 +39,7 @@ export function morningMessage(m: DayMetrics): Message | null {
     const t = strainTarget(m.recovery);
     return {
       title: `Recovery ${m.recovery} % · ${BAND_LABEL[recoveryBand(m.recovery)]}`,
-      body: [sleep, m.hrv !== null ? `VFC ${m.hrv} ms` : null, t ? `objectif de Strain ${t[0]}–${t[1]}` : null]
+      body: [sleep, m.hrv !== null ? `VFC ${m.hrv} ms` : null, t ? `objectif de Strain : ${t[0]} à ${t[1]}` : null]
         .filter(Boolean)
         .join(' · '),
       url: '/recovery',

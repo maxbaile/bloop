@@ -141,7 +141,7 @@ export default function SleepEditScreen() {
       <Text style={{ color: C.text2, fontSize: 14, lineHeight: 20 }}>
         {adding
           ? "Pour un sommeil que le bracelet n’a pas détecté. Ses phases, sa VFC et ta Recovery sont calculées à partir des données enregistrées sur ce créneau."
-          : "Ajuste l’heure de coucher et de réveil si la détection s’est trompée. Tes horaires priment : phases, VFC, FC de repos et Recovery sont recalculées sur le nouveau créneau."}
+          : "Ajuste l’heure de coucher et de réveil si la détection s’est trompée. Tes horaires priment : phases, VFC, FC au repos et Recovery sont recalculées sur le nouveau créneau."}
       </Text>
 
       <Panel>

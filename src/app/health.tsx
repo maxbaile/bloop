@@ -178,12 +178,12 @@ function VitalTile({ status, k, width, day }: { status: VitalStatus | undefined;
   const chip = !range
     ? 'Norme après 4 nuits'
     : value === null
-      ? `norme ${f(range[0])} – ${f(range[1])}`
+      ? `norme : entre ${f(range[0])} et ${f(range[1])} ${meta.unit}`
       : status!.inRange
-        ? `dans ${f(range[0])} – ${f(range[1])} ${meta.unit}`
+        ? `entre ${f(range[0])} et ${f(range[1])} ${meta.unit}`
         : value > range[1]
           ? `au-dessus de ${f(range[1])} ${meta.unit}`
-          : `sous ${f(range[0])} ${meta.unit}`;
+          : `en dessous de ${f(range[0])} ${meta.unit}`;
   return (
     <TileBox width={width} onPress={meta.trend ? () => openTrend(meta.trend!, day) : undefined}>
       <TileHead icon={meta.icon} label={meta.label} />
@@ -221,7 +221,7 @@ function report(day: string, h: Health | null): string {
     const m = META[v.key];
     const f = (x: number) => fmt(x, m.digits, m.signed);
     const val = v.value === null ? '—' : `${f(v.value)} ${m.unit}`;
-    const norm = v.range ? ` (norme ${f(v.range[0])} – ${f(v.range[1])} ${m.unit}${v.inRange === false ? ', HORS NORME' : ''})` : '';
+    const norm = v.range ? ` (norme : entre ${f(v.range[0])} et ${f(v.range[1])} ${m.unit}${v.inRange === false ? ', HORS NORME' : ''})` : '';
     lines.push(`${m.label} : ${val}${norm}`);
   }
   lines.push('', 'Norme = moyenne ± 1,5 écart-type de mes 30 nuits précédentes. Mesures d’un bracelet, pas d’un dispositif médical.');

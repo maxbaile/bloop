@@ -73,7 +73,7 @@ All scores are transparent estimates built from published methods; WHOOP's own f
 
 | Score | Method |
 |---|---|
-| Sleep | Actigraphy (stillness of the gravity vector) confirmed by heart rate. Lying awake at the start or end of the night is trimmed. A sleep of 3 h or more is a night, shorter is a nap; naps at an awake heart rate or mostly scored awake are dropped |
+| Sleep | Actigraphy (stillness of the gravity vector) confirmed by heart rate. Lying awake at the start or end of the night is trimmed. Two sleeps of at least 1 h, less than 1 h apart, count as one with an awakening. A sleep of 3 h or more is a night, shorter is a nap; naps at an awake heart rate or mostly scored awake are dropped |
 | Sleep stages | Small neural network over per-epoch features (HR relative to rolling baselines, HR variability, wrist movement, position in the night, and the same 10 and 30 min before and after), smoothed by a hidden-Markov transition matrix (Viterbi). On 31 polysomnography nights, each person unseen: 70 % agreement, Cohen's κ 0.51 (95 % interval 0.46–0.56). Deep and REM minutes are estimates. Method, limits and data: [docs/SLEEP-MODEL.md](docs/SLEEP-MODEL.md) |
 | Sleep performance | Composite like WHOOP's: hours vs. need 60 %, consistency 15 %, efficiency 15 %, sleep stress 10 % (Bloop's weights) |
 | Sleep need | Baseline (profile, then blended with the median of alarm-free nights) + previous day's strain + debt − naps |

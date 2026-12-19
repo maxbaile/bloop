@@ -19,7 +19,7 @@ export const deltaColor = (v: number) => (Math.abs(v) <= FLAT ? C.text2 : v > 0 
 /** "+8 %", "−3 %", "0 %" (points of a percentage score). */
 export const formatDelta = (v: number) => `${v > 0 ? '+' : v < 0 ? '−' : ''}${Math.abs(v)} %`;
 
-export const METRIC_LABEL: Record<ImpactMetric, string> = { recovery: 'Recovery', sleep: 'Performance du sommeil' };
+export const METRIC_LABEL: Record<ImpactMetric, string> = { recovery: 'Recovery', sleep: 'Performance sommeil' };
 
 export function ImpactBar({ value, height = 6 }: { value: number; height?: number }) {
   const color = deltaColor(value);

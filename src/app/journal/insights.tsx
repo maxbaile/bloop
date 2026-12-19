@@ -73,7 +73,7 @@ export default function JournalInsights() {
       <Text style={{ color: C.text2, fontSize: 14, lineHeight: 20 }}>
         {metric === 'recovery'
           ? `Écart moyen de Recovery les jours « oui » par rapport aux jours « non », sur les ${WINDOW_DAYS} derniers jours.`
-          : `Écart moyen de performance du sommeil les jours « oui » par rapport aux jours « non », sur les ${WINDOW_DAYS} derniers jours.`}
+          : `Écart moyen de performance de sommeil les jours « oui » par rapport aux jours « non », sur les ${WINDOW_DAYS} derniers jours.`}
       </Text>
 
       {data && (

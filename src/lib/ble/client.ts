@@ -380,7 +380,7 @@ class StrapClient {
   // ── Native events ───────────────────────────────────────────────────────────
 
   private async onReady() {
-    log('Strap prêt, appairage…');
+    log('Bracelet prêt, appairage…');
     recordConnect();
     setState({ conn: 'connected', pairingLost: false });
     onStrapConnected();
@@ -389,7 +389,7 @@ class StrapClient {
       // THE BOND: one confirmed write. iOS pairs (just-works) as it is acknowledged.
       await this.send(Cmd.GET_BATTERY_LEVEL, [0x00], true);
     } catch (e) {
-      log(`Appairage échoué: ${(e as Error).message}`);
+      log(`Appairage échoué : ${(e as Error).message}`);
       return;
     }
     this.bonded = true;
@@ -436,7 +436,7 @@ class StrapClient {
       log(`Horloge du bracelet réinitialisée : décalage ${Math.round(skew / 86400)} j, mesures redatées`);
     } else {
       this.backfill.skew = (await kvGet<number>(db, 'clockSkew')) ?? null;
-      log(`Horloge du bracelet : dérive ${strapClock - now}s`);
+      log(`Horloge du bracelet : dérive ${strapClock - now} s`);
     }
   }
 
@@ -628,7 +628,7 @@ class StrapClient {
     } catch (e) {
       // Keep the samples for the next flush rather than losing them.
       this.liveHr = [...hr, ...this.liveHr];
-      log(`Écriture live échouée: ${(e as Error).message}`);
+      log(`Écriture live échouée : ${(e as Error).message}`);
     }
   }
 
@@ -672,7 +672,7 @@ class StrapClient {
         try {
           done = await this.backfill.ingest(p);
         } catch (e) {
-          log(`Chunk non sauvegardé (pas d'ack): ${(e as Error).message}`);
+          log(`Chunk non sauvegardé (pas d'ack) : ${(e as Error).message}`);
           this.endSync('error');
           return;
         }

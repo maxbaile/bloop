@@ -424,7 +424,7 @@ function ActivityView({
               {num(st.strain)}
             </Text>
             <Text style={[caps(11), { color: C.text2, letterSpacing: 1.6 }]}>
-              {target ? `Objectif du jour ${target[0]}–${target[1]}` : "Sur 21"}
+              {target ? `Objectif du jour : ${target[0]} à ${target[1]}` : "Sur 21"}
             </Text>
           </View>
         </Ring>
