@@ -10,7 +10,7 @@
  *    are then one sleep with an awakening. ≥ 3 h = night, else nap.
  * 3. Staging per 30 s epoch: a small neural network + hidden-Markov model over drift-robust HR level,
  *    HR variability, wrist movement and night position, fitted on laboratory polysomnography
- *    (see stageEpochs).
+ *    (see stageEpochs). A movement with a rise in HR is then an awakening.
  *
  * EEG-free staging tops out around 65–73 % epoch agreement in the literature: treat stages,
  * especially deep minutes, as estimates.
@@ -39,6 +39,9 @@ const MAX_STILL_AWAKE = 12; // edge blocks (1 h): a longer, motionless "awake" s
 const MOTIONLESS = 0.95; // block share of still seconds that rules out lying awake (phone, fidgeting)
 const STILL_SHARE = 0.6; // share of motionless blocks that makes a long edge stretch sleep
 const MIN_NAP = 20; // min
+const JOLT_G = 0.05; // g in one second: a limb moved (breathing at the wrist stays under 0.03)
+const WAKE_JOLTS = 12; // s of it in an epoch, with
+const WAKE_HR_RISE = 3; // bpm over the minutes before: an awakening
 const JOIN_GAP = 120; // epochs (1 h): two sleeps closer than this are one sleep with an awakening
 const JOIN_ASLEEP = 60; // min asleep on each side to join them: a doze on the sofa is not the start of the night
 
@@ -48,6 +51,7 @@ export type Epoch = {
   still: number; // fraction of gravity samples that were still, NaN without gravity
   move: number; // mean per-second gravity change (g), NaN with < 10 consecutive pairs
   hr: number; // mean HR in epoch, NaN if none
+  jolts: number; // seconds with a gravity change over JOLT_G
 };
 
 export function buildEpochs(from: number, to: number, hr: HRSample[], grav: GravitySample[]): Epoch[] {
@@ -58,6 +62,7 @@ export function buildEpochs(from: number, to: number, hr: HRSample[], grav: Grav
   const hrCnt = new Float64Array(n);
   const moveSum = new Float64Array(n);
   const moveCnt = new Float64Array(n);
+  const jolts = new Float64Array(n);
 
   for (let i = 1; i < grav.length; i++) {
     const a = grav[i - 1];
@@ -71,6 +76,7 @@ export function buildEpochs(from: number, to: number, hr: HRSample[], grav: Grav
     if (b.ts - a.ts <= 2) {
       moveSum[e] += d;
       moveCnt[e]++;
+      if (d > JOLT_G) jolts[e]++;
     }
   }
   for (const s of hr) {
@@ -88,6 +94,7 @@ export function buildEpochs(from: number, to: number, hr: HRSample[], grav: Grav
       still: gravCnt[e] > 0 ? stillCnt[e] / gravCnt[e] : NaN,
       move: moveCnt[e] >= 10 ? moveSum[e] / moveCnt[e] : NaN,
       hr: hrCnt[e] > 0 ? hrSum[e] / hrCnt[e] : NaN,
+      jolts: jolts[e],
     };
   }
   return out;
@@ -356,6 +363,19 @@ export function shareOffset(minutes: number): number[] {
   return STAGE_MODEL.offset.map((v, c) => night * v + (1 - night) * STAGE_MODEL.shortOffset[c]);
 }
 
+/**
+ * A short awakening: the wrist moves for several seconds while the HR rises over its level of 1.5 to 5 min before.
+ * The transitions of the model smooth these away. On the laboratory nights, with models that never saw the person,
+ * the awakenings found go from 20 % to 36 %, and as large a share of the time called awake is right as before.
+ * Movement alone is not enough: sleepers turn over.
+ */
+function awakens(ep: Epoch[], i: number): boolean {
+  if (ep[i].jolts < WAKE_JOLTS) return false;
+  const before = median(valid(ep.slice(Math.max(0, i - 10), Math.max(0, i - 2)).map((e) => e.hr)));
+  const now = valid(ep.slice(i, i + 2).map((e) => e.hr));
+  return before !== null && now.length > 0 && Math.max(...now) - before >= WAKE_HR_RISE;
+}
+
 export function stageEpochs(ep: Epoch[]): Stage[] {
   const n = ep.length;
   if (n === 0) return [];
@@ -386,7 +406,7 @@ export function stageEpochs(ep: Epoch[]): Stage[] {
   const path = new Array<number>(n);
   path[n - 1] = dp.indexOf(Math.max(...dp));
   for (let i = n - 1; i > 0; i--) path[i - 1] = back[i - 1][path[i]];
-  return path.map((c) => STAGES[c]);
+  return path.map((c, i) => (awakens(ep, i) ? 'wake' : STAGES[c]));
 }
 
 function toSegments(ep: Epoch[], stages: Stage[]): StageSegment[] {

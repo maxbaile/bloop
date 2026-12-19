@@ -170,7 +170,7 @@ describe('sleep stage model', () => {
   const ep = Array.from({ length: n }, (_, i) => {
     const late = i > n / 2;
     const wobble = late ? 6 * Math.sin(i / 3) : 0.3 * Math.sin(i / 7);
-    return { ts: i * 30, hasData: i < n - 20, still: 1, move: 0.0015, hr: (late ? 60 : 52) + wobble };
+    return { ts: i * 30, hasData: i < n - 20, still: 1, move: 0.0015, hr: (late ? 60 : 52) + wobble, jolts: 0 };
   });
   const stages = stageEpochs(ep);
   const share = (st: string, a: number, b: number) => stages.slice(a, b).filter((s) => s === st).length / (b - a);

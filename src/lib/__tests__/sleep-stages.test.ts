@@ -40,6 +40,7 @@ function night(seed: number, drift = 0, driftH = 4): Epoch[] {
       still: turn ? 0.4 : 1,
       move: turn ? 0.08 : rem ? 0.003 + 0.002 * Math.abs(rnd()) : 0.0015 + 0.0005 * Math.abs(rnd()),
       hr: base + wobble,
+      jolts: 0,
     };
   });
 }
@@ -124,5 +125,25 @@ describe('nap and night calibration', () => {
     expect(at[20]).toEqual(STAGE_MODEL.shortOffset);
     expect(at[480]).toEqual(STAGE_MODEL.offset);
     for (let m = 1; m < at.length; m++) at[m].forEach((v, c) => expect(Math.abs(v - at[m - 1][c])).toBeLessThan(0.02));
+  });
+});
+
+describe('short awakenings', () => {
+  const at = 400;
+  const moved = (rise: number, jolts: number) => {
+    const ep = night(3);
+    for (let i = at - 10; i < at; i++) ep[i] = { ...ep[i], hr: 56, jolts: 0 };
+    ep[at] = { ...ep[at], hr: 56 + rise, jolts };
+    ep[at + 1] = { ...ep[at + 1], hr: 56 };
+    return ep;
+  };
+  // Only the awakening rule tells these nights apart: the model does not read `jolts`.
+  const stage = (rise: number, jolts: number) => stageEpochs(moved(rise, jolts))[at];
+  test('moving for several seconds while the HR rises', () => {
+    expect(stage(8, 0)).not.toBe('wake');
+    expect(stage(8, 12)).toBe('wake');
+  });
+  test('turning over without a rise in HR is sleep', () => {
+    expect(stage(0, 12)).not.toBe('wake');
   });
 });

@@ -176,7 +176,7 @@ describe('edge trim needs an awake edge', () => {
   // 30-s epochs: 10 blocks of 5 min, HR 58 except as set per block.
   const epochs = (blockHr: number[]) =>
     blockHr.flatMap((bpm, k) =>
-      Array.from({ length: 10 }, (_, i) => ({ ts: D + (k * 10 + i) * 30, hasData: true, still: 1, move: 0.001, hr: bpm })),
+      Array.from({ length: 10 }, (_, i) => ({ ts: D + (k * 10 + i) * 30, hasData: true, still: 1, move: 0.001, hr: bpm, jolts: 0 })),
     );
   test('a sleeping last block is kept even if the three before it are awake', () => {
     const ep = epochs([58, 58, 58, 58, 58, 58, 80, 80, 80, 58]);
@@ -192,7 +192,7 @@ describe('a raised sleeping HR is not lying awake', () => {
   // 5-min blocks of 30-s epochs; `still` is the share of still seconds in the block.
   const epochs = (blocks: { hr: number; still: number }[]) =>
     blocks.flatMap((b, k) =>
-      Array.from({ length: 10 }, (_, i) => ({ ts: D + (k * 10 + i) * 30, hasData: true, still: b.still, move: 0.002, hr: b.hr })),
+      Array.from({ length: 10 }, (_, i) => ({ ts: D + (k * 10 + i) * 30, hasData: true, still: b.still, move: 0.002, hr: b.hr, jolts: 0 })),
     );
   const block = (hr: number, still = 1) => ({ hr, still });
   // After drinks: 3 h of motionless sleep at 88–94 bpm, then the usual 70s.

@@ -28,7 +28,7 @@ type NightFacts = {
   consistency: number | null;
   highStress: number | null;
   /** In bed → asleep, minutes. */
-  latency: number;
+  latency: number | null;
   awake: number;
 };
 
