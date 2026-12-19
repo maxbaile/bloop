@@ -14,12 +14,19 @@ It is trained on 31 nights scored by technicians from laboratory polysomnography
 Watch. Its stage shares are set to those of the laboratory, not to those of another wearable. Training and scoring
 scripts: [tools/psg](../tools/psg/README.md).
 
+The transitions smooth short awakenings away, so a rule puts them back: 8 s of wrist movement or more in an epoch with
+a heart rate at least 3 bpm above that of the minutes before. Without it 20 % of the awakenings are found. The two
+thresholds were chosen on the same nights; chosen on the other people only, the gain in κ is smaller (+0.005, 95 %
+interval 0.000–0.010).
+
 ## How good it is
 
 On the 31 laboratory nights, each person scored by models that never saw them:
 
-- Cohen's κ 0.51 (95 % interval 0.46–0.56), 70 % agreement. The previous model reached 0.44.
-- Minutes asleep: 18 off per night on average.
+- Cohen's κ 0.52 (95 % interval 0.47–0.57), 70 % agreement. The previous model reached 0.44.
+- Minutes asleep: 20 off per night on average.
+- Awakenings: 47 % are found. About half of the time called awake is sleep in
+  the laboratory scoring.
 - Deep sleep: 14 % of the recording, as in the laboratory, but 26 minutes off per night on average. 63 % of the epochs
   it calls deep are deep in the laboratory scoring.
 - REM: 30 minutes off per night on average.
@@ -43,8 +50,8 @@ sleep ([Lee et al. 2022](https://pubmed.ncbi.nlm.nih.gov/34310277/)), and a wris
 ## DREAMT
 
 [DREAMT](https://physionet.org/content/dreamt/) (Duke University, PhysioNet) holds 100 laboratory nights: an Empatica E4
-wristband worn during polysomnography, with stages scored by technicians every 30 s. It serves as an exam: the model was never trained on it. On these patients it reaches κ 0.32, against
-0.23 for the previous model, and calls 11 % of the recording deep sleep where the laboratory found 3 % (22 % before).
+wristband worn during polysomnography, with stages scored by technicians every 30 s. It serves as an exam: the model was never trained on it. On these patients it reaches κ 0.33, against
+0.23 for the previous model, and calls 10 % of the recording deep sleep where the laboratory found 3 % (22 % before).
 In trials, training on DREAMT as well did not help on healthy sleepers.
 
 Its participants are patients of a sleep-disorders laboratory, 56 years old on average, many with sleep apnea. They

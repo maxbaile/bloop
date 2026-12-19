@@ -113,9 +113,12 @@ export function restorativeOf(s: Pick<SleepSession, 'deep' | 'rem' | 'asleep'>):
   return { minutes, pct: s.asleep > 0 ? Math.round((minutes / s.asleep) * 100) : null };
 }
 
-/** Sleep latency: minutes from the start of the sleep (in bed) to the first epoch asleep. */
-export function latencyOf(stages: StageSegment[]): number {
-  if (!stages.length) return 0;
+/**
+ * Sleep latency: minutes from the start of the sleep (in bed) to the first epoch asleep. Null when the sleep starts
+ * asleep: the time spent awake in bed before it was not seen, which is not falling asleep in 0 min.
+ */
+export function latencyOf(stages: StageSegment[]): number | null {
+  if (!stages.length || stages[0].stage !== 'wake') return null;
   const first = stages.find((s) => s.stage !== 'wake');
   return ((first ? first.start : stages[stages.length - 1].end) - stages[0].start) / 60;
 }

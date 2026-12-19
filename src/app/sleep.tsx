@@ -261,9 +261,9 @@ export default function SleepScreen() {
 
           <Panel>
             <PanelTitle icon="list.bullet">Détails de la nuit</PanelTitle>
-            <StatRow icon="hourglass" label="Latence d'endormissement" value={`${Math.round(f.latency)} min`} now={f.latency} usual={u?.latency} good="down" tol={3} />
+            <StatRow icon="hourglass" label="Latence d'endormissement" value={f.latency === null ? "—" : `${Math.round(f.latency)} min`} now={f.latency} usual={u?.latency} good="down" tol={3} />
             <StatRow icon="eye" label="Temps éveillé" value={hhmm(f.awake)} now={f.awake} usual={u?.awake} good="down" tol={5} />
-            <StatRow icon="exclamationmark.circle" label="Réveils" value={String(s.disturbances)} now={s.disturbances} usual={u?.disturbances} good="down" tol={1} />
+            <StatRow icon="exclamationmark.circle" label="Éveils, même brefs" value={String(s.disturbances)} now={s.disturbances} usual={u?.disturbances} good="down" tol={4} />
             <StatRow
               icon="lungs"
               label="Fréquence respiratoire"
@@ -274,6 +274,9 @@ export default function SleepScreen() {
               last
               onPress={() => openTrend("respRate", day)}
             />
+            <Text style={{ color: C.text3, fontSize: 12, lineHeight: 17, marginTop: S.sm }}>
+              On s’éveille en moyenne une quinzaine de fois par nuit, le plus souvent sans s’en souvenir.
+            </Text>
           </Panel>
         </View>
       )}

@@ -109,7 +109,8 @@ describe('Sleep Performance composite', () => {
       { stage: 'wake', start: 4000, end: 4100 },
     ];
     expect(latencyOf(stages)).toBe(15);
-    expect(latencyOf([{ stage: 'light', start: 0, end: 60 }])).toBe(0);
+    // Starts asleep: the time awake before was not seen.
+    expect(latencyOf([{ stage: 'light', start: 0, end: 60 }])).toBeNull();
   });
 });
 
