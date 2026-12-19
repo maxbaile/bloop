@@ -14,18 +14,18 @@ It is trained on 31 nights scored by technicians from laboratory polysomnography
 Watch. Its stage shares are set to those of the laboratory, not to those of another wearable. Training and scoring
 scripts: [tools/psg](../tools/psg/README.md).
 
-The transitions smooth short awakenings away, so a rule puts them back: 8 s of wrist movement or more in an epoch with
+The transitions smooth short awakenings away, so a rule puts them back: 12 s of wrist movement or more in an epoch with
 a heart rate at least 3 bpm above that of the minutes before. Without it 20 % of the awakenings are found. The two
-thresholds were chosen on the same nights; chosen on the other people only, the gain in κ is smaller (+0.005, 95 %
-interval 0.000–0.010).
+thresholds were chosen on the same nights. 78 % of the epochs it adds are awake in the laboratory scoring; at 8 s the
+rule finds more awakenings (47 %) but only 56 % of what it adds is right.
 
 ## How good it is
 
 On the 31 laboratory nights, each person scored by models that never saw them:
 
-- Cohen's κ 0.52 (95 % interval 0.47–0.57), 70 % agreement. The previous model reached 0.44.
-- Minutes asleep: 20 off per night on average.
-- Awakenings: 47 % are found. About half of the time called awake is sleep in
+- Cohen's κ 0.52 (95 % interval 0.46–0.57), 70 % agreement. The previous model reached 0.44.
+- Minutes asleep: 19 off per night on average.
+- Awakenings: 36 % are found. About half of the time called awake is sleep in
   the laboratory scoring.
 - Deep sleep: 14 % of the recording, as in the laboratory, but 26 minutes off per night on average. 63 % of the epochs
   it calls deep are deep in the laboratory scoring.

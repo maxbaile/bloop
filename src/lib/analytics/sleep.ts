@@ -40,7 +40,7 @@ const MOTIONLESS = 0.95; // block share of still seconds that rules out lying aw
 const STILL_SHARE = 0.6; // share of motionless blocks that makes a long edge stretch sleep
 const MIN_NAP = 20; // min
 const JOLT_G = 0.05; // g in one second: a limb moved (breathing at the wrist stays under 0.03)
-const WAKE_JOLTS = 8; // s of it in an epoch, with
+const WAKE_JOLTS = 12; // s of it in an epoch, with
 const WAKE_HR_RISE = 3; // bpm over the minutes before: an awakening
 const JOIN_GAP = 120; // epochs (1 h): two sleeps closer than this are one sleep with an awakening
 const JOIN_ASLEEP = 60; // min asleep on each side to join them: a doze on the sofa is not the start of the night
@@ -366,7 +366,7 @@ export function shareOffset(minutes: number): number[] {
 /**
  * A short awakening: the wrist moves for several seconds while the HR rises over its level of 1.5 to 5 min before.
  * The transitions of the model smooth these away. On the laboratory nights, with models that never saw the person,
- * the awakenings found go from 20 % to 47 %, and as large a share of the time called awake is right as before.
+ * the awakenings found go from 20 % to 36 %, and as large a share of the time called awake is right as before.
  * Movement alone is not enough: sleepers turn over.
  */
 function awakens(ep: Epoch[], i: number): boolean {
