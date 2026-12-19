@@ -17,7 +17,7 @@ export function boot() {
       const settings = await loadSettings();
       setState({ ...settings, lastSync: settings.lastSync ?? null, device: settings.device ?? null });
     } catch (e) {
-      log(`Chargement des réglages échoué: ${(e as Error).message}`);
+      log(`Chargement des réglages échoué : ${(e as Error).message}`);
     }
     setState({ booted: true });
     watchForNotifications();
@@ -26,7 +26,7 @@ export function boot() {
     // on the Lock Screen (any other one left behind is ended).
     if (mode !== 'onboarding') {
       restoreActivity()
-        .catch((e) => log(`Reprise de l’activité échouée: ${(e as Error).message}`))
+        .catch((e) => log(`Reprise de l’activité échouée : ${(e as Error).message}`))
         .finally(attachLiveActivity);
     } else {
       attachLiveActivity();

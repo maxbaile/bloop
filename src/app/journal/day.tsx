@@ -31,7 +31,7 @@ export default function JournalDay() {
 
       <Tile style={{ flexDirection: 'row' }}>
         <Stat label="Recovery" value={outcome?.recovery ?? null} color={recoveryColor(outcome?.recovery ?? null)} />
-        <Stat label="Performance du sommeil" value={outcome?.sleepPerformance ?? null} color={C.sleep} />
+        <Stat label="Performance sommeil" value={outcome?.sleepPerformance ?? null} color={C.sleep} />
       </Tile>
 
       {data && (

@@ -115,7 +115,7 @@ export default function JournalHome() {
             </>
           )}
         </Tile>
-        {top.length > 0 && metric === 'sleep' && <Note>Recovery en calibrage : écarts de performance du sommeil.</Note>}
+        {top.length > 0 && metric === 'sleep' && <Note>Recovery en calibrage : écarts de performance de sommeil.</Note>}
       </Group>
 
       <Group title="Historique">

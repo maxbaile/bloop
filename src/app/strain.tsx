@@ -50,7 +50,7 @@ export default function StrainScreen() {
   const z = zoneGroups(m?.zones ?? []);
   const rows: MetricRow[] = [
     { icon: "heart", label: "Zones de fréquence cardiaque 1 à 3", value: m ? hhmm(z.low / 60) : null, after: <Trend now={m ? z.low : null} usual={usual?.zLow} /> },
-    { icon: "heart", label: "Zones de fréquence cardiaque 4-5", value: m ? hhmm(z.high / 60) : null, after: <Trend now={m ? z.high : null} usual={usual?.zHigh} /> },
+    { icon: "heart", label: "Zones de fréquence cardiaque 4 et 5", value: m ? hhmm(z.high / 60) : null, after: <Trend now={m ? z.high : null} usual={usual?.zHigh} /> },
     {
       icon: "flame",
       label: "Calories",

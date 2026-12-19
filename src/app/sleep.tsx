@@ -136,7 +136,7 @@ export default function SleepScreen() {
   return (
     <Screen glow="#28313A">
       <Stack.Screen options={{ headerShown: false }} />
-      <DayHeader day={day} info={["La performance sommeil", SLEEP_INFO]} />
+      <DayHeader day={day} info={["La performance de sommeil", SLEEP_INFO]} />
 
       <ScoreRing
         progress={perf !== null ? perf / 100 : null}
@@ -228,8 +228,8 @@ export default function SleepScreen() {
                   </View>
                   <HatchBar value={share / STAGE_SCALE} color={st.color} width={innerW} range={[lo / STAGE_SCALE, hi / STAGE_SCALE]} />
                   <Text style={{ color: C.text3, fontSize: 11 }}>
-                    {`Cible ${lo === 0 ? `moins de ${hi}` : `${lo}–${hi}`} % ${st.of}`}
-                    {r ? ` · habituel ${hhmm(r[0])}–${hhmm(r[1])}` : ""}
+                    {`Cible : ${lo === 0 ? `moins de ${hi}` : `${lo} à ${hi}`} % ${st.of}`}
+                    {r ? ` · d'habitude ${hhmm(r[0])} à ${hhmm(r[1])}` : ""}
                   </Text>
                 </View>
               );
@@ -243,7 +243,7 @@ export default function SleepScreen() {
               <View style={{ flex: 1 }}>
                 <Text style={[caps(11), { color: C.text }]}>Sommeil réparateur</Text>
                 {f.restorativePct != null && (
-                  <Text style={{ color: C.text3, fontSize: 12 }}>{`${f.restorativePct} % du sommeil · cible 35–50 %`}</Text>
+                  <Text style={{ color: C.text3, fontSize: 12 }}>{`${f.restorativePct} % du sommeil · cible : 35 à 50 %`}</Text>
                 )}
               </View>
               <View style={{ alignItems: "flex-end" }}>
@@ -756,7 +756,7 @@ function RingLevel({ level }: { level: SleepLevel }) {
 
 const W = PERFORMANCE_WEIGHTS;
 const SLEEP_INFO =
-  "La performance sommeil combine, comme WHOOP, quatre composantes : heures vs besoin (le sommeil de la nuit face à ton besoin : base, effort de la veille, dette, moins les siestes), régularité, efficacité et stress pendant le sommeil. " +
+  "La performance de sommeil combine, comme WHOOP, quatre composantes : heures vs besoin (le sommeil de la nuit face à ton besoin : base, effort de la veille, dette, moins les siestes), régularité, efficacité et stress pendant le sommeil. " +
   `Pondérations choisies par Bloop (WHOOP ne les publie pas) : ${W.hours * 100} %, ${W.consistency * 100} %, ${W.efficiency * 100} % et ${W.stress * 100} %.\n\n` +
   "Optimal à partir de 85 %, suffisant de 70 à 84 %, insuffisant en dessous (seuils courants, non confirmés par WHOOP).\n\n" +
   "Régularité : même état (endormi ou éveillé) aux mêmes heures sur les 4 derniers jours. Efficacité : part du temps au lit passée endormi. Stress élevé : part de la nuit à 2 sur 3 et plus.";

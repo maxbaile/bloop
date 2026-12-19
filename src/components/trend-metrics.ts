@@ -104,7 +104,7 @@ export const TREND_METRICS: TrendMetric[] = [
   {
     key: "sleepPerformance",
     label: "Performance sommeil",
-    subject: "Ta performance sommeil moyenne",
+    subject: "Ta performance de sommeil moyenne",
     icon: "moon",
     get: (d) => d.sleepPerformance,
     format: (v) => `${Math.round(v)}\u00a0%`,
@@ -124,7 +124,7 @@ export const TREND_METRICS: TrendMetric[] = [
   {
     key: "sleepHoursVsNeed",
     label: "Heures vs besoin",
-    subject: "Tes heures vs besoin en moyenne",
+    subject: "Ton sommeil par rapport à ton besoin, en moyenne",
     icon: "moon.zzz",
     get: (d) => d.sleepScore?.hours ?? null,
     format: (v) => `${Math.round(v)}\u00a0%`,

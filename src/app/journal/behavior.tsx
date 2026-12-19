@@ -30,7 +30,7 @@ function sentence(imp: Impact): string | null {
   const metric: ImpactMetric | null = imp.recovery !== null ? 'recovery' : imp.sleep !== null ? 'sleep' : null;
   if (!metric) return null;
   const v = imp[metric]!;
-  const what = metric === 'recovery' ? 'ta Recovery' : 'ta performance du sommeil';
+  const what = metric === 'recovery' ? 'ta Recovery' : 'ta performance de sommeil';
   const how =
     Math.abs(v) <= 2
       ? `${what} est à peu près la même que les jours « non »`
@@ -91,7 +91,7 @@ export default function BehaviorScreen() {
       )}
 
       <Comparison title="Recovery" icon="heart.circle" imp={imp} metric="recovery" />
-      <Comparison title="Performance du sommeil" icon="moon.fill" imp={imp} metric="sleep" />
+      <Comparison title="Performance sommeil" icon="moon.fill" imp={imp} metric="sleep" />
 
       {b.followUp && imp.withIt.amount !== null && (
         <Tile>

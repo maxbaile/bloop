@@ -14,7 +14,7 @@ const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 
 /**
  * "Ta VFC est élevée tandis que ta FCR est dans sa plage habituelle, il en résulte une récupération
- * plus élevée, malgré ta performance sommeil basse."
+ * plus élevée, malgré ta performance de sommeil basse."
  * Only what Recovery is computed from is named: a contributor without a `good` direction (breathing
  * rate) is left out. On a green or red morning, one that pulled the other way is a "malgré", never a
  * cause. Contributor names are feminine nouns with their article ("ta VFC").
@@ -28,7 +28,7 @@ export function recoveryInsight(
   const helps = (c: Known) => (c.dev === 'high') === (c.good === 'up');
   const against = (c: Known) => c.dev !== 'usual' && band !== 'yellow' && helps(c) !== (band === 'green');
   const causes = known.filter((c) => c.dev !== 'usual' && !against(c));
-  // Same direction together: "ta VFC et ta performance sommeil sont basses".
+  // Same direction together: "ta VFC et ta performance de sommeil sont basses".
   const group = (dev: Deviation, word: string) => {
     const names = causes.filter((c) => c.dev === dev).map((c) => c.name);
     return names.length ? [`${list(names)} ${names.length > 1 ? `sont ${word}s` : `est ${word}`}`] : [];

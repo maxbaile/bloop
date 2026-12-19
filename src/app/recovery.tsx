@@ -67,7 +67,7 @@ export default function RecoveryScreen() {
     {
       icon: "moon.zzz",
       label: "Performance sommeil",
-      name: "ta performance sommeil",
+      name: "ta performance de sommeil",
       now: m?.sleepPerformance ?? null,
       usual: usual?.sleepPerformance,
       tol: tol.sleepPerformance,
