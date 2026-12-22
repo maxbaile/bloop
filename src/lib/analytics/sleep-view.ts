@@ -87,5 +87,14 @@ export function wakeSpans(stages: StageSegment[]): { awake: boolean; start: numb
   return out;
 }
 
+/** s shown either side of the night on its stress chart. */
+const NIGHT_MARGIN_S = 1800;
+
+/** The night's stress chart window: 30 min either side, never past `now` (just out of bed). */
+export const nightWindow = (night: { start: number; end: number }, now: number) => ({
+  from: night.start - NIGHT_MARGIN_S,
+  to: Math.max(night.end, Math.min(night.end + NIGHT_MARGIN_S, now)),
+});
+
 /** Bed / wake time as minutes after 18:00 (so a night reads top to bottom on one axis). */
 export const eveningMinutes = (ts: number) => (minuteOfDay(ts) - 18 * 60 + 1440) % 1440;

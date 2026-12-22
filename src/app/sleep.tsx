@@ -27,9 +27,9 @@ import { STRESS_COLOR, STRESS_LABEL } from "@/components/stress";
 import { StressDayChart } from "@/components/stress-chart";
 import { Icon, Screen } from "@/components/ui";
 import { useDay } from "@/hooks/use-day";
-import { useNow } from "@/hooks/use-now";
+import { useNow, useToday } from "@/hooks/use-now";
 import { useSleepView, type Night } from "@/hooks/use-sleep-view";
-import { useSleepHabits } from "@/hooks/use-tonight";
+import { usePlanDay, useSleepHabits } from "@/hooks/use-tonight";
 import { alarmMode } from "@/lib/alarm";
 import { clockMinutes, clockOf, tonight } from "@/lib/analytics/home-view";
 import { needTotal } from "@/lib/analytics/sleep-need";
@@ -54,7 +54,7 @@ import {
 import { median } from "@/lib/analytics/stats";
 import { stressLevel, type StressLevel } from "@/lib/analytics/stress";
 import type { NeedParts } from "@/lib/analytics/types";
-import { clock, hhmm, shortDay, todayKey, weekdayLetter } from "@/lib/dates";
+import { clock, hhmm, shortDay, weekdayLetter } from "@/lib/dates";
 import { setSleepGoal } from "@/lib/data/repo";
 import { useApp } from "@/lib/store";
 import { C, S } from "@/theme";
@@ -79,7 +79,8 @@ const fr1 = (v: number) => v.toFixed(1).replace(".", ",");
 
 export default function SleepScreen() {
   const params = useLocalSearchParams<{ day?: string }>();
-  const day = params.day ?? todayKey();
+  const today = useToday();
+  const day = params.day ?? today;
   const { data } = useDay(day, true);
   const view = useSleepView(day);
   const { width } = useWindowDimensions();
@@ -374,7 +375,7 @@ export default function SleepScreen() {
         </View>
       )}
 
-      {day === todayKey() && data && <Planner today={data.metrics} naps={view?.naps ?? []} night={s} />}
+      {day === today && <Planner />}
 
       {data && (
         <View style={{ gap: S.md, marginTop: S.sm }}>
@@ -641,15 +642,16 @@ function NeedBreakdown({ parts }: { parts: NeedParts }) {
  * WHOOP's Sleep Planner: the goal (Peak, Perform, Get By), the bedtime it asks for before the wake
  * time (alarm or usual), and the alarm that goes with it.
  */
-function Planner({ today, naps, night }: { today: Parameters<typeof tonight>[1]; naps: Night[]; night: Night | null }) {
+function Planner() {
   const profile = useApp((st) => st.profile);
   const alarm = useApp((st) => st.alarm);
-  const habits = useSleepHabits(todayKey());
   const now = useNow();
+  const habits = useSleepHabits(useToday());
+  const planDay = usePlanDay(now);
   const goal = alarm.goal ?? "peak";
   const wake = alarm.enabled ? alarm.hour * 60 + alarm.minute : (habits?.wake ?? 7 * 60);
-  const napsSince = naps.filter((n) => !night || n.end > night.end).reduce((t, n) => t + n.asleep, 0);
-  const plan = tonight(profile, today, wake, habits?.efficiency ?? null, clockMinutes(now), goal, napsSince);
+  if (!planDay) return null;
+  const plan = tonight(profile, planDay.metrics, wake, habits?.efficiency ?? null, clockMinutes(now), goal, planDay.naps);
   const how = alarmMode(alarm);
   return (
     <Panel>

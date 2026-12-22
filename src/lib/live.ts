@@ -70,6 +70,8 @@ const SAVE_EVERY = 15;
 const CATCH_UP_EVERY = 60;
 /** The 5-min trace is read again from the stored HR this often (s) while it has holes. */
 const TRACE_REFILL_EVERY = 60;
+/** After a held-up ticker, time left to the queued beats to be handled before the refill (s). */
+const TRACE_SETTLE = 2;
 /** An unfinished activity started longer ago than this is dropped at launch, not resumed. */
 const RESTORE_MAX_AGE = 6 * 3600;
 
@@ -90,6 +92,8 @@ let caughtUpAt = 0;
 let lastSyncSeen: number | null = null;
 let traceReading = false;
 let traceReadAt = 0;
+/** When to refill the trace after the ticker was held up (s), or null. */
+let traceDueAt: number | null = null;
 /** Since when the running activity has had no fresh HR ("Signal perdu"), or null. */
 let lostSince: number | null = null;
 /** kv writes chained, so a later state never lands before an earlier one. */
@@ -152,13 +156,16 @@ async function catchUp(mode: Mode) {
 /**
  * Fills the 5-min trace's holes from the stored HR. The live stream skips seconds (a history sync, a
  * stalled notification, the ticker suspended in the background) that the strap's own record, brought
- * by the next sync, covers; the trace drew them as breaks. Never awaited by the tick.
+ * by the next sync, covers; the trace drew them as breaks. Beats received while the JS thread was busy
+ * are still in the client's buffer: written first, so they are read back too. Never awaited by the tick.
  */
 async function refillTrace(mode: Mode) {
   if (traceReading) return;
   traceReading = true;
   traceReadAt = nowSec();
+  traceDueAt = null;
   try {
+    await strap.flushLive();
     const now = nowSec();
     const stored = await hrRange(await modeDb(mode), now - TRACE_SEC, now + 1);
     if (snapMode !== mode) return;
@@ -230,7 +237,9 @@ function tick() {
   // Demo: start with five minutes already drawn, as if the strap had been streaming.
   if (s.mode === 'demo' && !trace.length) for (let t = now - TRACE_SEC + 1; t < now; t++) trace.push({ ts: t, bpm: demoHr(t, null) });
   if (hr != null) trace.push({ ts: now, bpm: hr });
-  if (s.mode !== 'demo' && (synced || now - traceReadAt >= TRACE_REFILL_EVERY) && uncovered([now - TRACE_SEC + 1, now], trace).length) {
+  if (snap.now && tickGap(snap.now, now, 0)) traceDueAt = now + TRACE_SETTLE;
+  const due = synced || now - traceReadAt >= TRACE_REFILL_EVERY || (traceDueAt !== null && now >= traceDueAt);
+  if (s.mode !== 'demo' && due && uncovered([now - TRACE_SEC + 1, now], trace).length) {
     refillTrace(s.mode);
   }
   let activity = a;

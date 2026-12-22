@@ -3,7 +3,7 @@ import { useEffect, useState } from 'react';
 import { editOf } from '@/lib/analytics/sleep-edits';
 import { needTotal, sleepNeedParts } from '@/lib/analytics/sleep-need';
 import { latencyOf, restorativeOf } from '@/lib/analytics/sleep-score';
-import { highStressShare, typicalRange } from '@/lib/analytics/sleep-view';
+import { highStressShare, nightWindow, typicalRange } from '@/lib/analytics/sleep-view';
 import { mean } from '@/lib/analytics/stats';
 import { curve, CURVE_MARGIN_S, type CurvePoint } from '@/lib/analytics/stress-view';
 import type { DayMetrics, NeedParts, SleepEdit, SleepSession } from '@/lib/analytics/types';
@@ -45,7 +45,7 @@ export type SleepView = {
   need: NeedParts | null;
   /** The last 7 main nights up to this one (oldest first). */
   week: Night[];
-  /** Stress through the night, 30 min either side. */
+  /** Stress through the night, 30 min either side (up to now). */
   stress: { points: CurvePoint[]; from: number; to: number } | null;
   /** The edit behind the night, when its bounds are the user's (its detected span: what was found). */
   edit: SleepEdit | null;
@@ -109,8 +109,7 @@ export function useSleepView(day: string): SleepView | null {
               return { ...p, base: p.base + (m.sleepNeed - needTotal(p)) };
             })()
           : null);
-      const from = night ? night.start - 1800 : 0;
-      const to = night ? night.end + 1800 : 0;
+      const { from, to } = night ? nightWindow(night, Date.now() / 1000) : { from: 0, to: 0 };
 
       if (!alive) return;
       setView({

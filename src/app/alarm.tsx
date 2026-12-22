@@ -10,7 +10,7 @@ import { SLEEP_GOAL_LABEL, SLEEP_GOALS, type SleepGoal } from '@/lib/analytics/s
 import { strap } from '@/lib/ble/client';
 import { saveSetting } from '@/lib/data/repo';
 import { refreshBedtime } from '@/lib/notifications';
-import { addDays, clock, dayKeyOfTs, todayKey } from '@/lib/dates';
+import { addDays, clock, dayKeyOfTs, todayKey, weekdayName } from '@/lib/dates';
 import { getState, setState, useApp } from '@/lib/store';
 import { C, S } from '@/theme';
 
@@ -40,7 +40,7 @@ async function update(patch: Partial<AlarmSettings>) {
 
 function when(ts: number): string {
   const day = dayKeyOfTs(ts);
-  const label = day === todayKey() ? "aujourd'hui" : day === addDays(todayKey(), 1) ? 'demain' : day;
+  const label = day === todayKey() ? "aujourd'hui" : day === addDays(todayKey(), 1) ? 'demain' : weekdayName(day);
   return `${label} à ${clock(ts)}`;
 }
 

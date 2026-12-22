@@ -7,7 +7,8 @@ type Events = {
   onState: (e: { state: BleState }) => void;
   onDiscover: (e: { id: string; name: string; rssi: number | null }) => void;
   onReady: (e: { id: string; name: string }) => void;
-  onNotify: (e: { channel: Channel; value: string }) => void;
+  /** `at`: when the phone received it (unix ms); JS may handle it seconds later. */
+  onNotify: (e: { channel: Channel; value: string; at: number }) => void;
   onDisconnected: (e: { id: string; error: string | null }) => void;
   onLog: (e: { message: string }) => void;
 };
