@@ -5,6 +5,7 @@ import { Alert, Pressable, Text, View } from 'react-native';
 import { Group, SettingsRow as Row } from '@/components/ds-rows';
 import { caps } from '@/components/panel';
 import { Icon, Screen, Tile } from '@/components/ui';
+import { useNow } from '@/hooks/use-now';
 import { effectiveMaxHr } from '@/lib/analytics/strain';
 import { formatAlarm } from '@/lib/alarm';
 import { ago } from '@/lib/dates';
@@ -19,6 +20,7 @@ export default function More() {
   const device = useApp((s) => s.device);
   const conn = useApp((s) => s.conn);
   const firmware = useApp((s) => s.firmware);
+  const now = useNow();
   const lastSync = useApp((s) => s.lastSync);
   const logs = useApp((s) => s.logs);
   const alarm = useApp((s) => s.alarm);
@@ -86,7 +88,7 @@ export default function More() {
                 value={device ? (conn === 'connected' ? 'Connecté' : 'Hors ligne') : undefined}
                 onPress={() => router.push('/pair')}
               />
-              <Row icon="clock.arrow.circlepath" title="Dernière synchro" value={lastSync ? ago(lastSync) : '—'} />
+              <Row icon="clock.arrow.circlepath" title="Dernière synchro" value={lastSync ? ago(lastSync, now) : '—'} />
               <Row icon="cpu" title="Firmware" value={firmware ?? '—'} />
               <Row icon="function" title="Recalculer les 30 derniers jours" onPress={() => recompute()} />
               <Row icon="gauge.with.dots.needle.33percent" title="Diagnostic technique" onPress={() => router.push('/diagnostic')} last />

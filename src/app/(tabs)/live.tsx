@@ -16,7 +16,7 @@ import { STRESS_COLOR, STRESS_LABEL } from "@/components/stress";
 import { Icon, Screen, Tile } from "@/components/ui";
 import { useDay } from "@/hooks/use-day";
 import { useLiveStress } from "@/hooks/use-live-stress";
-import { useToday } from "@/hooks/use-now";
+import { useNow, useToday } from "@/hooks/use-now";
 import { strainTarget } from "@/lib/analytics/recovery";
 import { effectiveMaxHr, zoneSeconds } from "@/lib/analytics/strain";
 import { stressLevel } from "@/lib/analytics/stress";
@@ -289,6 +289,7 @@ function StrapCard() {
   const device = useApp((s) => s.device);
   const lastSync = useApp((s) => s.lastSync);
   const syncing = useApp((s) => s.syncing);
+  const now = useNow();
   const lastRecords = useApp((s) => s.lastSyncRecords);
   if (!device)
     return (
@@ -305,7 +306,7 @@ function StrapCard() {
         {syncing
           ? `Synchronisation… ${syncing.records} enregistrements reçus`
           : lastSync
-            ? `Dernière synchro ${ago(lastSync)}${lastRecords !== null ? ` · ${lastRecords} enregistrements` : ""}`
+            ? `Dernière synchro ${ago(lastSync, now)}${lastRecords !== null ? ` · ${lastRecords} enregistrements` : ""}`
             : "Pas encore synchronisé"}
       </Text>
       <View style={{ flexDirection: "row", gap: S.sm }}>

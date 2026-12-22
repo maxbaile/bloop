@@ -7,6 +7,7 @@ import { Group } from '@/components/ds-rows';
 import { caps, DetailHeader } from '@/components/panel';
 import { Icon, Screen, Tile } from '@/components/ui';
 import { useDiagnostics } from '@/hooks/use-diagnostics';
+import { useNow } from '@/hooks/use-now';
 import type { MetricPoint } from '@/lib/db/database';
 import { hrvCaption } from '@/lib/analytics/hrv';
 import { ago, clock } from '@/lib/dates';
@@ -32,6 +33,7 @@ export default function DiagnosticScreen() {
   const strapCharging = useApp((s) => s.charging);
   const liveHrv = useApp((s) => s.liveHrv);
   const liveHrvAt = useApp((s) => s.liveHrvAt);
+  const now = useNow();
   const lastSync = useApp((s) => s.lastSync);
   const firmware = useApp((s) => s.firmware);
 
@@ -108,7 +110,7 @@ export default function DiagnosticScreen() {
 
       <Group title="Synchronisation">
         <Tile style={{ gap: S.sm }}>
-          <Row label="Dernière synchro" value={lastSync ? ago(lastSync) : '—'} />
+          <Row label="Dernière synchro" value={lastSync ? ago(lastSync, now) : '—'} />
           <Row label="Synchros (24 h)" value={`${syncs24.length} · ${sum(syncs24)} enregistrements`} />
           {syncs24.length > 0 && (
             <View style={{ gap: 4, marginTop: S.xs }}>

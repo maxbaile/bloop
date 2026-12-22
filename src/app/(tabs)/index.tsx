@@ -16,14 +16,14 @@ import { useDay } from '@/hooks/use-day';
 import { useHealth } from '@/hooks/use-health';
 import { useLiveStress } from '@/hooks/use-live-stress';
 import { useNow, useToday } from '@/hooks/use-now';
-import { useSleepHabits } from '@/hooks/use-tonight';
+import { usePlanDay, useSleepHabits } from '@/hooks/use-tonight';
 import { useUsual } from '@/hooks/use-usual';
 import { unconfirmed, workoutIcon, workoutName } from '@/lib/analytics/activity-view';
 import { clockMinutes, clockOf, lastStress, outlook, tonight, type Tonight } from '@/lib/analytics/home-view';
 import { strainTarget } from '@/lib/analytics/recovery';
 import { SLEEP_GOALS } from '@/lib/analytics/sleep-score';
 import { STRESS_BUCKET_S, stressLevel } from '@/lib/analytics/stress';
-import { addDays, ago, clock, dayBounds, dayTitle, hhmm, shortDay, todayKey } from '@/lib/dates';
+import { addDays, ago, clock, dayBounds, dayTitle, hhmm, shortDay } from '@/lib/dates';
 import { alarmMode } from '@/lib/alarm';
 import { strap } from '@/lib/ble/client';
 import { useApp } from '@/lib/store';
@@ -71,10 +71,9 @@ export default function Home() {
   const target = strainTarget(m?.recovery ?? null);
   const nowMin = clockMinutes(now);
   const wake = alarm.enabled ? alarm.hour * 60 + alarm.minute : (habits?.wake ?? 7 * 60);
-  // Naps since this morning's sleep lower tonight's need.
-  const napsSince = (data?.naps ?? []).filter((n) => !data?.sleep || n.end > data.sleep.end).reduce((t, n) => t + n.asleep, 0);
-  const plan: Tonight | null = isToday
-    ? tonight(profile, m, wake, habits?.efficiency ?? null, nowMin, alarm.goal ?? 'peak', napsSince)
+  const planDay = usePlanDay(now);
+  const plan: Tonight | null = isToday && planDay
+    ? tonight(profile, planDay.metrics, wake, habits?.efficiency ?? null, nowMin, alarm.goal ?? 'peak', planDay.naps)
     : null;
   const how = alarmMode(alarm);
   const evening = !isToday || nowMin >= 18 * 60;
@@ -126,7 +125,7 @@ export default function Home() {
 
       <View style={{ flexDirection: 'row', gap: S.md }}>
         <HealthTile day={day} onPress={() => open('/health')} />
-        <StressTile day={day} stress={m?.stress} onPress={() => open('/stress')} />
+        <StressTile day={day} isToday={isToday} now={now} stress={m?.stress} onPress={() => open('/stress')} />
       </View>
 
       <Text style={{ color: C.text, fontSize: 21, fontWeight: '600', marginTop: S.md }}>Ma journée</Text>
@@ -288,6 +287,7 @@ function PairingLost() {
 }
 
 function SyncButton() {
+  const now = useNow();
   const mode = useApp((s) => s.mode);
   const conn = useApp((s) => s.conn);
   const syncing = useApp((s) => s.syncing);
@@ -314,9 +314,9 @@ function SyncButton() {
   if (pairingLost) label = 'Association à refaire';
   else if (!device) label = 'Aucun bracelet associé';
   else if (busy) label = 'Synchronisation en cours';
-  else if (conn === 'connected') label = lastSync ? `Synchronisé ${ago(lastSync)}` : 'Connecté, pas encore synchronisé';
+  else if (conn === 'connected') label = lastSync ? `Synchronisé ${ago(lastSync, now)}` : 'Connecté, pas encore synchronisé';
   else if (conn === 'connecting') label = 'Recherche du bracelet';
-  else label = lastSync ? `Hors ligne, dernière synchro ${ago(lastSync)}` : 'Hors ligne';
+  else label = lastSync ? `Hors ligne, dernière synchro ${ago(lastSync, now)}` : 'Hors ligne';
 
   const press = () => {
     Haptics.selectionAsync();
@@ -413,8 +413,7 @@ function HealthTile({ day, onPress }: { day: string; onPress: () => void }) {
   );
 }
 
-function StressTile({ day, stress, onPress }: { day: string; stress: Parameters<typeof lastStress>[0]; onPress: () => void }) {
-  const isToday = day === todayKey();
+function StressTile({ day, isToday, now, stress, onPress }: { day: string; isToday: boolean; now: number; stress: Parameters<typeof lastStress>[0]; onPress: () => void }) {
   // Same source as the stress screen: the live value when the strap streams, else the last stored point.
   const live = useLiveStress();
   const last = lastStress(stress, dayBounds(day)[0]);
@@ -423,7 +422,7 @@ function StressTile({ day, stress, onPress }: { day: string; stress: Parameters<
       ? { value: live.value, label: 'En direct' }
       : isToday
         ? last
-          ? { value: last.value, label: clock(last.ts + STRESS_BUCKET_S) }
+          ? { value: last.value, label: clock(Math.min(now, last.ts + STRESS_BUCKET_S)) }
           : null
         : stress?.avg != null
           ? { value: stress.avg, label: 'Moyenne' }

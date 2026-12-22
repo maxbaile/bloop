@@ -11,7 +11,7 @@ import { anchorLive, anchorRR } from '@/lib/analytics/hrv';
 import { detectSleep } from '@/lib/analytics/sleep';
 import { breakdown, change, curve, curveRuns, summary } from '@/lib/analytics/stress-view';
 import { strainBand, strainInsight } from '@/lib/analytics/strain-view';
-import { eveningMinutes, highStressShare, levelOf, sleepInsight, THRESHOLDS, typicalRange, wakeSpans } from '@/lib/analytics/sleep-view';
+import { eveningMinutes, highStressShare, levelOf, nightWindow, sleepInsight, THRESHOLDS, typicalRange, wakeSpans } from '@/lib/analytics/sleep-view';
 import { plausibleSleeps, sleepNeedParts } from '@/lib/analytics/engine';
 import { detectWorkouts, MIN_BOUT_STRAIN, walkingByMinute } from '@/lib/analytics/workouts';
 import { clockOf, lastStress, outlook, tonight, usualWake } from '@/lib/analytics/home-view';
@@ -756,5 +756,16 @@ describe('WHOOP strain floor on detected activities', () => {
     expect(shape).toHaveLength(1);
     expect(shape[0].strain).toBeLessThan(MIN_BOUT_STRAIN);
     expect(detectWorkouts(hr, 55, 187, DEFAULT_PROFILE, gravity)).toEqual([]);
+  });
+});
+
+describe('night stress chart window', () => {
+  const night = { start: 100_000, end: 130_000 };
+  test('30 min either side of a past night', () => {
+    expect(nightWindow(night, 200_000)).toEqual({ from: 98_200, to: 131_800 });
+  });
+  test('stops at the current time just after waking up', () => {
+    expect(nightWindow(night, 130_780).to).toBe(130_780);
+    expect(nightWindow(night, 129_000).to).toBe(130_000);
   });
 });

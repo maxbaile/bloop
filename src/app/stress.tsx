@@ -7,11 +7,12 @@ import { StressDayChart } from "@/components/stress-chart";
 import { StressoMeter } from "@/components/stressometer";
 import { caps, CHIP, DetailHeader, Insight, openTrend, Panel, PanelTitle } from "@/components/panel";
 import { Icon, Screen } from "@/components/ui";
+import { useNow, useToday } from "@/hooks/use-now";
 import { useLiveStress } from "@/hooks/use-live-stress";
 import { useStressView } from "@/hooks/use-stress-view";
 import type { StressLevel } from "@/lib/analytics/stress";
 import { change, type LevelMinutes, type Summary } from "@/lib/analytics/stress-view";
-import { addDays, clock, dayLabel, dayTitle, hhmm, todayKey } from "@/lib/dates";
+import { addDays, clock, dayLabel, dayTitle, hhmm } from "@/lib/dates";
 import { C, S } from "@/theme";
 
 const LEVELS: StressLevel[] = ["low", "medium", "high"];
@@ -39,7 +40,8 @@ const CARDS = [
 
 export default function Stress() {
   const params = useLocalSearchParams<{ day?: string }>();
-  const today = todayKey();
+  const today = useToday();
+  const now = useNow();
   const day = params.day ?? today;
   const isToday = day === today;
   const { width } = useWindowDimensions();
@@ -56,7 +58,7 @@ export default function Stress() {
     ? `En direct · ${live.hr} bpm`
     : isToday
       ? last
-        ? clock(last.ts + 300)
+        ? clock(Math.min(now, last.ts + 300))
         : live.effort
           ? "Effort en cours : stress en pause"
           : null

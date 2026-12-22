@@ -55,7 +55,9 @@ export function StressDayChart({
   /** Ticks on whole hours (a night) instead of thirds of the window (a rolling day). */
   hourTicks?: boolean;
 }) {
-  const [zoom, setZoom] = useState(false);
+  const [zoomed, setZoom] = useState(false);
+  // The button only exists today: moving to a past day must not leave the chart zoomed.
+  const zoom = zoomed && !!zoomable;
   const t0 = zoom ? to - ZOOM_S : from;
   const span = to - t0;
   const pw = width - PAD_L - PAD_R;
