@@ -48,7 +48,14 @@ export function cleanRR(rr: RRSample[]): Clean {
     for (let j = Math.max(runStart, i - RADIUS); j < i; j++) if (!Number.isNaN(v[j])) nb.push(v[j]);
     for (let j = i + 1; j <= i + RADIUS && j < n && !brk[j]; j++) if (!Number.isNaN(v[j])) nb.push(v[j]);
     if (nb.length < 2) continue; // nothing to compare against: kept, but pairs still need a neighbour
-    nb.sort((a, b) => a - b);
+    // Four values at most, sorted in place: this runs for every beat of every window of the night,
+    // and Array.sort with a comparator took a third of the whole analysis.
+    for (let a = 1; a < nb.length; a++) {
+      const x = nb[a];
+      let b = a - 1;
+      for (; b >= 0 && nb[b] > x; b--) nb[b + 1] = nb[b];
+      nb[b + 1] = x;
+    }
     const k = nb.length;
     const local = k % 2 ? nb[k >> 1] : (nb[(k >> 1) - 1] + nb[k >> 1]) / 2;
     if (Math.abs(v[i] - local) > ECTOPIC * local) out[i] = NaN;

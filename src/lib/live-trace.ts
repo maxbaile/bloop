@@ -1,8 +1,6 @@
 /** Geometry of the live HR trace (health monitor header), kept free of React for tests. */
 import type { HRSample } from '@/lib/analytics/types';
-
-/** Longest gap between samples still drawn as one stretch of line; past it the line breaks. */
-const TRACE_GAP = 5;
+import { MAX_TICK_GAP } from '@/lib/live-session';
 
 /**
  * SVG paths of the HR trace: the line, broken where the stream paused, and its fill, closed down
@@ -19,7 +17,8 @@ export function tracePaths(samples: HRSample[], from: number, to: number, width:
   const runs: [number, number][][] = [];
   let prev = -Infinity;
   for (const s of samples) {
-    if (s.ts - prev > TRACE_GAP) runs.push([]);
+    // Breaks exactly where `uncovered` finds a hole to refill: none is drawn that is never filled.
+    if (s.ts - prev - 1 > MAX_TICK_GAP) runs.push([]);
     runs[runs.length - 1].push([x(s.ts), y(s.bpm)]);
     prev = s.ts;
   }

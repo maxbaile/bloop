@@ -258,7 +258,9 @@ private final class Central: NSObject, CBCentralManagerDelegate, CBPeripheralDel
 
   func peripheral(_ p: CBPeripheral, didUpdateValueFor c: CBCharacteristic, error: Error?) {
     guard let value = c.value, let channel = channelNames[c.uuid] else { return }
-    module?.emit("onNotify", ["channel": channel, "value": value.base64EncodedString()])
+    // Stamped here: a busy JS thread handles queued notifications late, all in the same second.
+    let at = Date().timeIntervalSince1970 * 1000
+    module?.emit("onNotify", ["channel": channel, "value": value.base64EncodedString(), "at": at])
   }
 
   func peripheral(_ p: CBPeripheral, didWriteValueFor c: CBCharacteristic, error: Error?) {

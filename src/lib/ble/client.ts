@@ -148,7 +148,7 @@ class StrapClient {
       }));
     });
     ble.addListener('onReady', () => this.onReady());
-    ble.addListener('onNotify', ({ channel, value }) => this.onNotify(channel, fromBase64(value)));
+    ble.addListener('onNotify', ({ channel, value, at }) => this.onNotify(channel, fromBase64(value), at));
     ble.addListener('onDisconnected', ({ error }) => this.onDisconnected(error));
     ble.addListener('onLog', ({ message }) => log(message));
 
@@ -472,11 +472,12 @@ class StrapClient {
     setState({ syncing: null, liveHrv: null, liveHrvAt: null });
   }
 
-  private onNotify(channel: Channel, bytes: Uint8Array) {
+  /** `at`: when the phone received the notification (ms). */
+  private onNotify(channel: Channel, bytes: Uint8Array, at: number) {
     this.runDue();
     this.lastDataAt = Date.now();
     countNotification();
-    if (channel === 'hr') return this.onStandardHR(bytes);
+    if (channel === 'hr') return this.onStandardHR(bytes, at);
     if (channel === 'battery') {
       if (bytes.length) setState({ battery: bytes[0] });
       return;
@@ -494,7 +495,7 @@ class StrapClient {
         }
         continue;
       }
-      this.route(p, channel);
+      this.route(p, channel, at);
       if (p.kind === 'realtime' && this.realtimeSamples.length < 40) {
         this.realtimeSamples.push(hex(frame));
         if (this.realtimeSamples.length === 40) {
@@ -519,7 +520,7 @@ class StrapClient {
     return r;
   }
 
-  private route(p: Parsed, channel: Channel) {
+  private route(p: Parsed, channel: Channel, at: number) {
     switch (p.kind) {
       case 'response':
         if (p.raw) log(`← ${cmdName(p.cmd)} ${p.raw.map((b) => b.toString(16).padStart(2, '0')).join(' ')}`);
@@ -547,12 +548,12 @@ class StrapClient {
         if (!this.backfill.active) this.requestSync('strap');
         break;
       case 'realtime':
-        this.realtimeAt = Date.now();
+        this.realtimeAt = at;
         if (!this.realtimeLogged) {
           this.realtimeLogged = true;
           log(`Temps réel : FC ${p.hr}, R-R [${p.rr.join(', ')}]`);
         }
-        if (p.hr >= 30 && p.hr <= 220) this.ingestHr(p.hr, p.rr);
+        if (p.hr >= 30 && p.hr <= 220) this.ingestHr(p.hr, p.rr, at);
         break;
       case 'log':
         break;
@@ -563,16 +564,20 @@ class StrapClient {
 
   // ── Live HR (standard 0x2A37 profile) ──────────────────────────────────────
 
-  private onStandardHR(bytes: Uint8Array) {
+  private onStandardHR(bytes: Uint8Array, at: number) {
     const m = parseStandardHR(bytes);
     if (!m) return;
     // The realtime stream carries the same beats plus R-R: don't count them twice.
-    if (Date.now() - this.realtimeAt < 3000) return;
-    if (m.hr >= 30 && m.hr <= 220) this.ingestHr(m.hr, m.rr);
+    if (at - this.realtimeAt < 3000) return;
+    if (m.hr >= 30 && m.hr <= 220) this.ingestHr(m.hr, m.rr, at);
   }
 
-  private ingestHr(hr: number, rr: number[]) {
-    const now = Date.now();
+  /**
+   * `now`: when the beat reached the phone, not when it is handled. An analysis after a sync holds the
+   * JS thread for seconds; stamped on handling, the beats queued meanwhile fell in one second and left
+   * a hole in the live trace.
+   */
+  private ingestHr(hr: number, rr: number[], now: number) {
     const ts = Math.floor(now / 1000);
     this.hrWindow.push({ t: now, v: hr });
     this.hrWindow = this.hrWindow.filter((s) => now - s.t <= 10_000).slice(-40);

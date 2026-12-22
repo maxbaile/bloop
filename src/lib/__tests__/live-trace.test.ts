@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 
+import { uncovered } from '@/lib/live-session';
 import { tracePaths } from '@/lib/live-trace';
 
 const run = (from: number, to: number, bpm = 120) =>
@@ -24,6 +25,14 @@ describe('live HR trace paths', () => {
     const { line, area } = tracePaths([...run(0, 50), { ts: 200, bpm: 130 }], 0, 300, 290, 116);
     expect(line.match(/M/g)?.length).toBe(2);
     expect(area.match(/M/g)?.length).toBe(1);
+  });
+
+  test('the line breaks exactly where there is a hole to refill', () => {
+    for (const gap of [5, 6, 7, 8]) {
+      const samples = [...run(0, 100), ...run(100 + gap, 300)];
+      const breaks = tracePaths(samples, 0, 300, 290, 116).line.match(/M/g)!.length - 1;
+      expect(breaks).toBe(uncovered([0, 300], samples).length);
+    }
   });
 
   test('nothing to draw below two samples', () => {
