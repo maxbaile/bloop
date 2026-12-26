@@ -82,6 +82,15 @@ export function goodMomentToWake(samples: HRSample[], now: number): boolean {
   return recentMedian >= floor + Math.max(8, floor * 0.15);
 }
 
+/**
+ * The wake time (unix s) the strap says it holds, from the raw body of its GET_ALARM_TIME answer:
+ * four header bytes, then the epoch as u32 LE. Null when the body is short or carries no time.
+ */
+export function alarmInStrap(raw: number[]): number | null {
+  if (raw.length < 8) return null;
+  return (raw[4] | (raw[5] << 8) | (raw[6] << 16) | (raw[7] << 24)) >>> 0 || null;
+}
+
 export const formatAlarm = (s: Pick<AlarmSettings, 'hour' | 'minute'>) =>
   `${String(s.hour).padStart(2, '0')}:${String(s.minute).padStart(2, '0')}`;
 

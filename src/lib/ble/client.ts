@@ -13,7 +13,7 @@
 import { AppState as RNAppState } from 'react-native';
 
 import { WhoopBle, type Channel } from '@modules/whoop-ble';
-import { alarmMode, formatAlarm, goalWake, goodMomentToWake, wakeToArm } from '@/lib/alarm';
+import { alarmInStrap, alarmMode, formatAlarm, goalWake, goodMomentToWake, wakeToArm } from '@/lib/alarm';
 import { nightSoFar } from '@/lib/alarm-goal';
 import { anchorLive, RECENT_MAX_AGE_S, RECENT_WINDOW_S, recentHrv } from '@/lib/analytics/hrv';
 import { median } from '@/lib/analytics/stats';
@@ -52,6 +52,9 @@ type SyncTrigger = 'connect' | 'periodic' | 'strap' | 'foreground' | 'manual';
 
 const COMMAND_GAP_MS = 250;
 const SMART_WAKE_CHECK_MS = 30_000;
+/** Time the strap has to confirm a stored alarm (it answers within a second or two), and how often it is sent. */
+const ALARM_CONFIRM_MS = 5000;
+const ALARM_ATTEMPTS = 5;
 const NIGHT_HR_S = 70 * 60;
 /** Goal alarm: how often the night so far is read back from the synced streams (s). */
 const GOAL_CHECK_S = 300;
@@ -83,6 +86,8 @@ class StrapClient {
   private lastSmartCheck = 0;
   /** Firmware alarm moved to "now" by a smart wake (unix s), until it has rung. */
   private earlyAlarmAt: number | null = null;
+  /** Wake time sent to the strap that it has not confirmed yet (see storeAlarm). */
+  private pendingAlarm: { at: number } | null = null;
   /** Planned wake time the user is already up for: armAlarm moves on to the next one. */
   private dismissedFor = 0;
   /** Deferred actions, also run from incoming BLE traffic (see `later`). */
@@ -254,7 +259,7 @@ class StrapClient {
    * Arm (or clear) the strap's firmware alarm for the next wake time. One slot, one shot: re-armed
    * on every connection, after it fires, after a smart wake and whenever the settings change.
    */
-  async armAlarm() {
+  async armAlarm(attempt = 1) {
     // Demo mode only shows the screens: the real strap's alarm is never touched from there.
     if (!this.bonded || !this.handshakeDone || getState().mode !== 'strap') return;
     const { alarm, alarmArmed } = getState();
@@ -262,12 +267,12 @@ class StrapClient {
     const db = await openDb('bloop.db');
     try {
       if (wake === null) {
+        this.pendingAlarm = null;
         if (alarmArmed === null) return;
         await this.send(Cmd.DISABLE_ALARM, [0x01], true);
         log('Réveil désactivé sur le bracelet');
       } else {
-        await this.send(Cmd.SET_ALARM_TIME, setAlarmPayload(wake), true);
-        await this.send(Cmd.GET_ALARM_TIME, [0x01]);
+        await this.storeAlarm(wake, attempt, (n) => this.armAlarm(n));
         log(`Réveil programmé sur le bracelet : ${dayKeyOfTs(wake)} ${clockText(wake)}`);
       }
       setState({ alarmArmed: wake });
@@ -281,8 +286,7 @@ class StrapClient {
   async testAlarm(seconds = 60) {
     if (!this.bonded || getState().mode !== 'strap') return;
     const at = Math.floor(Date.now() / 1000) + seconds;
-    await this.send(Cmd.SET_ALARM_TIME, setAlarmPayload(at), true);
-    await this.send(Cmd.GET_ALARM_TIME, [0x01]);
+    await this.storeAlarm(at);
     log(`Test du réveil : le bracelet doit vibrer à ${clockText(at)}`);
     this.later((seconds + 45) * 1000, () => this.armAlarm());
   }
@@ -332,26 +336,63 @@ class StrapClient {
     const at = now + 20;
     this.earlyAlarmAt = at;
     log(`Réveil intelligent à ${clockText(now)} (${why}), alarme de ${formatAlarm(alarm)} en secours`);
-    this.storeAlarm(at).catch((e) => log(`Réveil intelligent non programmé : ${(e as Error).message}`));
+    this.storeEarly(at).catch((e) => log(`Réveil intelligent non programmé : ${(e as Error).message}`));
     // If the early alarm never reports back, the backup must not stay lost.
     this.later(120_000, () => {
       if (this.earlyAlarmAt === at) this.restoreBackup('sans confirmation du bracelet');
     });
   }
 
-  private async storeAlarm(at: number) {
-    await this.send(Cmd.SET_ALARM_TIME, setAlarmPayload(at), true);
-    await this.send(Cmd.GET_ALARM_TIME, [0x01]);
+  /** The early alarm rings in seconds: sent again only while it is still ahead (the strap rejects the past). */
+  private storeEarly(at: number, attempt = 1): Promise<void> {
+    return this.storeAlarm(at, attempt, async (n) => {
+      if (at > Date.now() / 1000 + 3) await this.storeEarly(at, n);
+    });
+  }
+
+  /**
+   * Write a wake time in the strap's single alarm slot and read it back. An acknowledged write is not
+   * a stored alarm: a backup once stayed lost after a smart wake. When the strap has not read back
+   * the same time (confirmAlarm) ALARM_CONFIRM_MS after the send, `retry` runs with the number of the
+   * next attempt. A later store, a disabled alarm or a disconnect (the next connection arms again)
+   * cancels it.
+   */
+  private async storeAlarm(at: number, attempt = 1, retry?: (attempt: number) => Promise<void>) {
+    const pending = { at };
+    this.pendingAlarm = pending;
+    try {
+      await this.send(Cmd.SET_ALARM_TIME, setAlarmPayload(at), true);
+      await this.send(Cmd.GET_ALARM_TIME, [0x01]);
+    } finally {
+      // Counted from here: after a connection the commands can wait several seconds in the queue.
+      if (retry) this.later(ALARM_CONFIRM_MS, () => this.checkAlarm(pending, attempt, retry));
+    }
+  }
+
+  private checkAlarm(pending: { at: number }, attempt: number, retry: (attempt: number) => Promise<void>) {
+    if (this.pendingAlarm !== pending) return;
+    log(`Alarme de ${clockText(pending.at)} non confirmée par le bracelet (essai ${attempt}/${ALARM_ATTEMPTS})`);
+    if (attempt < ALARM_ATTEMPTS) retry(attempt + 1).catch((e) => log(`Alarme non renvoyée : ${(e as Error).message}`));
+  }
+
+  /** The strap answered GET_ALARM_TIME: the alarm just sent is stored if it holds the same time. */
+  private confirmAlarm(raw: number[]) {
+    if (!this.pendingAlarm || alarmInStrap(raw) !== this.pendingAlarm.at) return;
+    log(`Alarme de ${clockText(this.pendingAlarm.at)} confirmée par le bracelet`);
+    this.pendingAlarm = null;
   }
 
   /** After a smart wake: the planned wake time goes back into the strap's single alarm slot. */
-  private restoreBackup(why: string) {
+  private async restoreBackup(why: string, attempt = 1) {
     this.earlyAlarmAt = null;
     const at = getState().alarmArmed;
     if (at === null || at * 1000 <= Date.now() + 30_000) return;
-    this.storeAlarm(at)
-      .then(() => log(`Alarme de secours reprogrammée à ${clockText(at)} (${why})`))
-      .catch((e) => log(`Alarme de secours non reprogrammée : ${(e as Error).message}`));
+    try {
+      await this.storeAlarm(at, attempt, (n) => this.restoreBackup(why, n));
+      log(`Alarme de secours envoyée pour ${clockText(at)} (${why})`);
+    } catch (e) {
+      log(`Alarme de secours non reprogrammée : ${(e as Error).message}`);
+    }
   }
 
   /** The strap finished an alarm buzz (event 100 / 57). */
@@ -457,6 +498,7 @@ class StrapClient {
     this.generation++;
     this.bonded = false;
     this.handshakeDone = false;
+    this.pendingAlarm = null;
     this.realtimeOn = null;
     this.realtimeLogged = false;
     this.reassemblers.clear();
@@ -524,6 +566,7 @@ class StrapClient {
     switch (p.kind) {
       case 'response':
         if (p.raw) log(`← ${cmdName(p.cmd)} ${p.raw.map((b) => b.toString(16).padStart(2, '0')).join(' ')}`);
+        if (p.cmd === Cmd.GET_ALARM_TIME && p.raw) this.confirmAlarm(p.raw);
         if (p.batteryPct !== undefined) setState({ battery: Math.round(p.batteryPct) });
         if (p.firmware) setState({ firmware: p.firmware });
         if (p.clock !== undefined) this.onStrapClock(p.clock);

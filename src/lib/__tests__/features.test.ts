@@ -1,7 +1,7 @@
 /// <reference types="bun" />
 import { describe, expect, test } from 'bun:test';
 
-import { DEFAULT_ALARM, goodMomentToWake, nextWake, wakeToArm } from '@/lib/alarm';
+import { alarmInStrap, DEFAULT_ALARM, goodMomentToWake, nextWake, wakeToArm } from '@/lib/alarm';
 import { journalImpacts, type JournalAnswer } from '@/lib/analytics/journal';
 import { ACTIVITY, awakeRestingHr, NO_DATA, stressDay, stressLevel, stressValue } from '@/lib/analytics/stress';
 import { DEFAULT_PROFILE, type GravitySample, type HRSample, type SleepSession } from '@/lib/analytics/types';
@@ -191,6 +191,13 @@ describe('smart alarm', () => {
     expect(wakeToArm(s, seven + 5, seven, seven)).toBe(tomorrow); // it rang: next one
     expect(wakeToArm(s, seven - 30, null, 0)).toBe(tomorrow); // nothing armed: as before
     expect(wakeToArm({ ...s, hour: 8 }, seven - 30, seven, 0)).toBe(seven + 3600); // settings changed
+  });
+
+  test('reads the wake time held by the strap', () => {
+    const answer = [0x09, 0x01, 0x01, 0x01, 0x80, 0x0a, 0x19, 0x6b, 0x00, 0x00, 0x04, 0x00, 0x20];
+    expect(alarmInStrap(answer)).toBe(0x6b190a80);
+    expect(alarmInStrap([0x09, 0x01, 0x01, 0x01, 0, 0, 0, 0, 0, 0, 4, 0, 32])).toBeNull();
+    expect(alarmInStrap([0x09, 0x01])).toBeNull();
   });
 
   test('next wake skips inactive days and times already past', () => {
