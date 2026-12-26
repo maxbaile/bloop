@@ -1,6 +1,7 @@
 /**
  * Notification texts and timing, pure (no native module) so they are unit-testable.
  */
+import { inBedMinutes } from '@/lib/analytics/home-view';
 import { recoveryBand, strainTarget } from '@/lib/analytics/recovery';
 import type { DayMetrics, Workout } from '@/lib/analytics/types';
 import { clock, hm } from '@/lib/dates';
@@ -61,18 +62,20 @@ export function activityMessage(w: Workout): Message {
   };
 }
 
-/** Minutes between lying down and falling asleep, counted in the bedtime advice. */
-const SLEEP_LATENCY_MIN = 15;
 /** The bedtime reminder fires this long before the advised bedtime. */
 export const BEDTIME_LEAD_MIN = 30;
 
-/** Advised bedtime (unix s) to get `needMin` of sleep before waking at `wake`. */
-export const bedtimeFor = (wake: number, needMin: number) => wake - (needMin + SLEEP_LATENCY_MIN) * 60;
+/**
+ * Advised bedtime (unix s, whole minute) to get `needMin` of sleep before waking at `wake`: the one the
+ * home and the sleep planner show (home-view.ts, tonight), for the same usual `efficiency`.
+ */
+export const bedtimeFor = (wake: number, needMin: number, efficiency: number | null) =>
+  Math.round(wake / 60 - inBedMinutes(needMin, efficiency)) * 60;
 
-export function bedtimeMessage(wake: number, needMin: number): Message {
+export function bedtimeMessage(wake: number, needMin: number, efficiency: number | null): Message {
   return {
     title: 'Bientôt l’heure de dormir',
-    body: `Au lit vers ${clock(bedtimeFor(wake, needMin))} pour ${hm(needMin)} de sommeil avant ton réveil de ${clock(wake)}.`,
+    body: `Au lit vers ${clock(bedtimeFor(wake, needMin, efficiency))} pour ${hm(needMin)} de sommeil avant ton réveil de ${clock(wake)}.`,
     url: '/sleep',
   };
 }

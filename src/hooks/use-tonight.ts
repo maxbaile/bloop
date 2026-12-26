@@ -1,28 +1,21 @@
 import { useEffect, useState } from 'react';
 
-import { usualWake } from '@/lib/analytics/home-view';
-import { mean } from '@/lib/analytics/stats';
-import { addDays, dayKey } from '@/lib/dates';
-import { loadPlanDay, type PlanDay } from '@/lib/data/plan-day';
+import { dayKey } from '@/lib/dates';
+import { loadPlanDay, loadSleepHabits, type PlanDay, type SleepHabits } from '@/lib/data/plan-day';
 import { currentDb } from '@/lib/data/repo';
-import { loadSleeps } from '@/lib/db/database';
 import { useApp } from '@/lib/store';
 
-/** Usual wake time (minutes after midnight) and sleep efficiency (0–1) over the last 10 main nights. */
-export function useSleepHabits(day: string): { wake: number | null; efficiency: number | null } | null {
+/** Usual wake time and sleep efficiency (see loadSleepHabits). */
+export function useSleepHabits(day: string): SleepHabits | null {
   const version = useApp((s) => s.dataVersion);
   const mode = useApp((s) => s.mode);
-  const [habits, setHabits] = useState<{ wake: number | null; efficiency: number | null } | null>(null);
+  const [habits, setHabits] = useState<SleepHabits | null>(null);
 
   useEffect(() => {
     let alive = true;
     (async () => {
-      const nights = (await loadSleeps(await currentDb(), addDays(day, -10), day)).filter((s) => !s.isNap);
-      if (alive)
-        setHabits({
-          wake: usualWake(nights.map((n) => n.end)),
-          efficiency: mean(nights.map((n) => n.efficiency)),
-        });
+      const h = await loadSleepHabits(await currentDb(), day);
+      if (alive) setHabits(h);
     })().catch(() => undefined);
     return () => {
       alive = false;

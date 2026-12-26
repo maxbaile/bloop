@@ -9,7 +9,7 @@ import { activityMessage, batteryAlert, batteryAtWake, bedtimeFor, bedtimeMessag
 import { setAlarmPayload } from '@/lib/protocol/commands';
 import { anchorLive, anchorRR } from '@/lib/analytics/hrv';
 import { detectSleep } from '@/lib/analytics/sleep';
-import { breakdown, change, curve, curveRuns, summary } from '@/lib/analytics/stress-view';
+import { breakdown, change, curve, curveRuns, labelledTicks, summary } from '@/lib/analytics/stress-view';
 import { strainBand, strainInsight } from '@/lib/analytics/strain-view';
 import { eveningMinutes, highStressShare, levelOf, nightWindow, sleepInsight, THRESHOLDS, typicalRange, wakeSpans } from '@/lib/analytics/sleep-view';
 import { plausibleSleeps, sleepNeedParts } from '@/lib/analytics/engine';
@@ -234,10 +234,21 @@ describe('notifications', () => {
     expect(morningMessage({ ...base, recovery: null, sleepPerformance: null, sleepMinutes: null })).toBeNull();
   });
 
-  test('bedtime = wake − need − 15 min latency', () => {
+  test('the bedtime reminder gives the bedtime of the sleep planner', () => {
     const wake = new Date(2026, 11, 9, 7, 0).getTime() / 1000;
-    expect(new Date(bedtimeFor(wake, 480) * 1000)).toEqual(new Date(2026, 11, 8, 22, 45));
-    expect(bedtimeMessage(wake, 480).body).toContain('22:45');
+    expect(new Date(bedtimeFor(wake, 450, 0.9) * 1000)).toEqual(new Date(2026, 11, 8, 22, 40));
+    const profile = { sleepNeedHours: 8 } as Parameters<typeof tonight>[0];
+    for (const efficiency of [null, 0.6, 0.87, 0.913, 1]) {
+      const plan = tonight(profile, null, 7 * 60, efficiency, 15 * 60);
+      expect(bedtimeMessage(wake, plan.sleep, efficiency).body).toContain(`vers ${clockOf(plan.bedtime)} `);
+    }
+  });
+
+  test('stress chart: no hour written over the times of its ends', () => {
+    const at = (h: number, m = 0) => new Date(2026, 11, 23, h, m).getTime() / 1000;
+    const hours = [at(1), at(3), at(5)];
+    expect(labelledTicks(hours, at(0, 27), at(7, 22), 290)).toEqual([at(3), at(5)]);
+    expect(labelledTicks([...hours, at(7)], at(0, 27), at(7, 22), 290)).toEqual([at(3), at(5)]);
   });
 
   test('battery: low by day, ahead of a night it will not last, never during the night', () => {

@@ -16,7 +16,7 @@ import { GRADIENT, GRADIENT_STOPS } from "@/components/stressometer";
 import { Icon } from "@/components/ui";
 import type { Band } from "@/hooks/use-stress-view";
 import { STRESS_BUCKET_S } from "@/lib/analytics/stress";
-import { curveRuns, type CurvePoint } from "@/lib/analytics/stress-view";
+import { curveRuns, labelledTicks, type CurvePoint } from "@/lib/analytics/stress-view";
 import { clock } from "@/lib/dates";
 import { C } from "@/theme";
 
@@ -148,7 +148,7 @@ export function StressDayChart({
         </Text>
       ))}
 
-      {[t0, ...ticks].map((t, i) => (
+      {[t0, ...labelledTicks(ticks, t0, to, pw)].map((t, i) => (
         <Text
           key={t}
           style={{

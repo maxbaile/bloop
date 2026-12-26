@@ -1,4 +1,6 @@
-/** The day tonight's sleep is planned from (home, sleep planner, bedtime notification). */
+/** What tonight's sleep is planned from (home, sleep planner, bedtime notification). */
+import { usualWake } from '@/lib/analytics/home-view';
+import { mean } from '@/lib/analytics/stats';
 import type { DayMetrics } from '@/lib/analytics/types';
 import { addDays, dayKey } from '@/lib/dates';
 import { loadDays, loadSleeps, type DB } from '@/lib/db/database';
@@ -26,4 +28,13 @@ export async function loadPlanDay(db: DB, now = new Date()): Promise<PlanDay> {
     .filter((s) => s.isNap && s.day >= day && (!main || s.end > main.end))
     .reduce((t, s) => t + s.asleep, 0);
   return { day, metrics: days.find((d) => d.day === day) ?? null, naps };
+}
+
+/** Usual wake time (minutes after midnight) and sleep efficiency (0–1). */
+export type SleepHabits = { wake: number | null; efficiency: number | null };
+
+/** Habits over the main nights of the 10 days up to `day`. */
+export async function loadSleepHabits(db: DB, day: string): Promise<SleepHabits> {
+  const nights = (await loadSleeps(db, addDays(day, -10), day)).filter((s) => !s.isNap);
+  return { wake: usualWake(nights.map((n) => n.end)), efficiency: mean(nights.map((n) => n.efficiency)) };
 }

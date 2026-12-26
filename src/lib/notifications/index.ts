@@ -13,7 +13,7 @@ import { router } from 'expo-router';
 import { nextWake } from '@/lib/alarm';
 import { needTotal, nextNeedParts } from '@/lib/analytics/sleep-need';
 import { goalMinutes } from '@/lib/analytics/sleep-score';
-import { loadPlanDay } from '@/lib/data/plan-day';
+import { loadPlanDay, loadSleepHabits } from '@/lib/data/plan-day';
 import { todayKey } from '@/lib/dates';
 import { journalFor, kvGet, kvSet, loadDays, loadSleeps, loadWorkouts, openDb } from '@/lib/db/database';
 import { getState, log } from '@/lib/store';
@@ -148,10 +148,11 @@ export async function refreshBedtime() {
   const wake = nextWake(alarm);
   const now = Date.now() / 1000;
   if (wake === null || wake - now > 20 * 3600) return;
-  const { metrics, naps } = await loadPlanDay(await openDb('bloop.db'));
+  const db = await openDb('bloop.db');
+  const [{ metrics, naps }, { efficiency }] = await Promise.all([loadPlanDay(db), loadSleepHabits(db, todayKey())]);
   const need = goalMinutes(needTotal(nextNeedParts(profile, metrics, naps)), alarm.goal ?? 'peak');
-  const at = bedtimeFor(wake, need) - BEDTIME_LEAD_MIN * 60;
-  if (at > now + 60) await post(bedtimeMessage(wake, need), at, ID.bedtime);
+  const at = bedtimeFor(wake, need, efficiency) - BEDTIME_LEAD_MIN * 60;
+  if (at > now + 60) await post(bedtimeMessage(wake, need, efficiency), at, ID.bedtime);
 }
 
 /** Journal reminder at the chosen hour, today if not answered yet, else tomorrow. */
@@ -191,7 +192,7 @@ export async function onBattery(pct: number, charging: boolean) {
   const date = new Date();
   const now = date.getTime() / 1000;
   const wake = wakeTime(date);
-  const alert = batteryAlert(pct, now, bedtimeFor(wake, getState().profile.sleepNeedHours * 60), wake);
+  const alert = batteryAlert(pct, now, bedtimeFor(wake, getState().profile.sleepNeedHours * 60, null), wake);
   if (!alert) return;
   await post(alert === 'low' ? batteryMessage(pct) : batteryTonightMessage(pct, batteryAtWake(pct, now, wake)));
   await markSent({ battery: true });
