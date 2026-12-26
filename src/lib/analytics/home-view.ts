@@ -27,6 +27,10 @@ export function usualWake(ends: number[]): number | null {
   return median(ends.map(clockMinutes));
 }
 
+/** Time to spend in bed to sleep `sleep` minutes, at the usual efficiency (0–1): time awake in bed does not count. */
+export const inBedMinutes = (sleep: number, efficiency: number | null) =>
+  sleep / Math.min(0.98, Math.max(0.75, efficiency ?? 0.9));
+
 export type Tonight = {
   /** Sleep to get tonight to cover the need of tomorrow, minutes. */
   need: number;
@@ -57,7 +61,7 @@ export function tonight(
 ): Tonight {
   const need = needTotal(nextNeedParts(profile, today, naps));
   const sleep = goalMinutes(need, goal);
-  const inBed = sleep / Math.min(0.98, Math.max(0.75, efficiency ?? 0.9));
+  const inBed = inBedMinutes(sleep, efficiency);
   const bedtime = (((wake - inBed) % DAY_MIN) + DAY_MIN) % DAY_MIN;
   // "Now" from bedtime to the wake time, across midnight.
   const since = (((nowMin - bedtime) % DAY_MIN) + DAY_MIN) % DAY_MIN;

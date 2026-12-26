@@ -120,6 +120,16 @@ export function curveRuns(points: CurvePoint[], workouts: Span[]): CurveRun[] {
   }));
 }
 
+/** Room (px) a tick keeps from the plot's start and end, whose times are always written. */
+const TICK_START = 42;
+const TICK_END = 40;
+
+/** The ticks whose time fits between those of the window's start and end, on a plot `width` px wide. */
+export function labelledTicks(ticks: number[], from: number, to: number, width: number): number[] {
+  const x = (t: number) => ((t - from) / (to - from)) * width;
+  return ticks.filter((t) => x(t) >= TICK_START && x(t) <= width - TICK_END);
+}
+
 export type Summary = {
   /** Level where most of the measured time went, and its share (%). */
   level: StressLevel;

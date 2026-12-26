@@ -1,7 +1,7 @@
 /// <reference types="bun" />
 import { describe, expect, test } from 'bun:test';
 
-import { DEFAULT_ALARM, goodMomentToWake, nextWake, wakeToArm } from '@/lib/alarm';
+import { alarmInStrap, DEFAULT_ALARM, goodMomentToWake, nextWake, wakeToArm } from '@/lib/alarm';
 import { journalImpacts, type JournalAnswer } from '@/lib/analytics/journal';
 import { ACTIVITY, awakeRestingHr, NO_DATA, stressDay, stressLevel, stressValue } from '@/lib/analytics/stress';
 import { DEFAULT_PROFILE, type GravitySample, type HRSample, type SleepSession } from '@/lib/analytics/types';
@@ -9,7 +9,7 @@ import { activityMessage, batteryAlert, batteryAtWake, bedtimeFor, bedtimeMessag
 import { setAlarmPayload } from '@/lib/protocol/commands';
 import { anchorLive, anchorRR } from '@/lib/analytics/hrv';
 import { detectSleep } from '@/lib/analytics/sleep';
-import { breakdown, change, curve, curveRuns, summary } from '@/lib/analytics/stress-view';
+import { breakdown, change, curve, curveRuns, labelledTicks, summary } from '@/lib/analytics/stress-view';
 import { strainBand, strainInsight } from '@/lib/analytics/strain-view';
 import { eveningMinutes, highStressShare, levelOf, nightWindow, sleepInsight, THRESHOLDS, typicalRange, wakeSpans } from '@/lib/analytics/sleep-view';
 import { plausibleSleeps, sleepNeedParts } from '@/lib/analytics/engine';
@@ -193,6 +193,13 @@ describe('smart alarm', () => {
     expect(wakeToArm({ ...s, hour: 8 }, seven - 30, seven, 0)).toBe(seven + 3600); // settings changed
   });
 
+  test('reads the wake time held by the strap', () => {
+    const answer = [0x09, 0x01, 0x01, 0x01, 0x80, 0x0a, 0x19, 0x6b, 0x00, 0x00, 0x04, 0x00, 0x20];
+    expect(alarmInStrap(answer)).toBe(0x6b190a80);
+    expect(alarmInStrap([0x09, 0x01, 0x01, 0x01, 0, 0, 0, 0, 0, 0, 4, 0, 32])).toBeNull();
+    expect(alarmInStrap([0x09, 0x01])).toBeNull();
+  });
+
   test('next wake skips inactive days and times already past', () => {
     const now = new Date(2026, 11, 8, 22, 0); // Tuesday 22:00
     const s = { ...DEFAULT_ALARM, enabled: true, hour: 7, minute: 15 };
@@ -234,10 +241,21 @@ describe('notifications', () => {
     expect(morningMessage({ ...base, recovery: null, sleepPerformance: null, sleepMinutes: null })).toBeNull();
   });
 
-  test('bedtime = wake − need − 15 min latency', () => {
+  test('the bedtime reminder gives the bedtime of the sleep planner', () => {
     const wake = new Date(2026, 11, 9, 7, 0).getTime() / 1000;
-    expect(new Date(bedtimeFor(wake, 480) * 1000)).toEqual(new Date(2026, 11, 8, 22, 45));
-    expect(bedtimeMessage(wake, 480).body).toContain('22:45');
+    expect(new Date(bedtimeFor(wake, 450, 0.9) * 1000)).toEqual(new Date(2026, 11, 8, 22, 40));
+    const profile = { sleepNeedHours: 8 } as Parameters<typeof tonight>[0];
+    for (const efficiency of [null, 0.6, 0.87, 0.913, 1]) {
+      const plan = tonight(profile, null, 7 * 60, efficiency, 15 * 60);
+      expect(bedtimeMessage(wake, plan.sleep, efficiency).body).toContain(`vers ${clockOf(plan.bedtime)} `);
+    }
+  });
+
+  test('stress chart: no hour written over the times of its ends', () => {
+    const at = (h: number, m = 0) => new Date(2026, 11, 23, h, m).getTime() / 1000;
+    const hours = [at(1), at(3), at(5)];
+    expect(labelledTicks(hours, at(0, 27), at(7, 22), 290)).toEqual([at(3), at(5)]);
+    expect(labelledTicks([...hours, at(7)], at(0, 27), at(7, 22), 290)).toEqual([at(3), at(5)]);
   });
 
   test('battery: low by day, ahead of a night it will not last, never during the night', () => {
