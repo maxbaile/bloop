@@ -52,6 +52,16 @@ export class Backfiller {
   /** A frame of the open chunk failed its CRC: that chunk must not be acked (the strap would trim it). */
   private corrupt = false;
 
+  /**
+   * The offload is being asked for again mid-sync: the open chunk is incomplete and must never be
+   * acked. Nothing counts until the strap sends the next HISTORY_START.
+   */
+  restart() {
+    this.open = false;
+    this.chunk = [];
+    this.corrupt = false;
+  }
+
   stop() {
     this.active = false;
     this.open = false;
@@ -87,7 +97,8 @@ export class Backfiller {
   }
 
   private async finishChunk(endData?: number[]) {
-    if (!endData || endData.length !== 8) return;
+    // !open: the end of a chunk whose start was dropped (restart).
+    if (!this.open || !endData || endData.length !== 8) return;
     // Snapshot-and-clear first: records arriving while we await form the next chunk.
     const frames = this.chunk;
     this.chunk = [];
