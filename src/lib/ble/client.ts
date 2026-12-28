@@ -270,6 +270,7 @@ class StrapClient {
         this.pendingAlarm = null;
         if (alarmArmed === null) return;
         await this.send(Cmd.DISABLE_ALARM, [0x01], true);
+        this.restartOffload();
         log('Réveil désactivé sur le bracelet');
       } else {
         await this.storeAlarm(wake, attempt, (n) => this.armAlarm(n));
@@ -566,7 +567,10 @@ class StrapClient {
     switch (p.kind) {
       case 'response':
         if (p.raw) log(`← ${cmdName(p.cmd)} ${p.raw.map((b) => b.toString(16).padStart(2, '0')).join(' ')}`);
-        if (p.cmd === Cmd.GET_ALARM_TIME && p.raw) this.confirmAlarm(p.raw);
+        if (p.cmd === Cmd.GET_ALARM_TIME && p.raw) {
+          this.confirmAlarm(p.raw);
+          this.restartOffload();
+        }
         if (p.batteryPct !== undefined) setState({ battery: Math.round(p.batteryPct) });
         if (p.firmware) setState({ firmware: p.firmware });
         if (p.clock !== undefined) this.onStrapClock(p.clock);
@@ -696,6 +700,21 @@ class StrapClient {
     this.backfill.begin();
     setState({ syncing: { records: 0 } });
     // Payload MUST be [0x00]: an empty payload yields no records.
+    this.send(Cmd.SEND_HISTORICAL_DATA, [0x00], true).catch(() => this.endSync('write failed'));
+    this.armIdle();
+  }
+
+  /**
+   * An alarm command sent during an offload stops the history stream for good (reproduced on a
+   * strap, firmware 41.17): the sync then sat idle until it timed out. The alarm is never held back;
+   * the history is asked for again once the strap has answered.
+   */
+  private restartOffload() {
+    if (!this.backfill.active) return;
+    this.backfill.restart();
+    this.drain = [];
+    this.reassemblers.delete('data');
+    log('Alarme envoyée pendant la synchro : transfert relancé');
     this.send(Cmd.SEND_HISTORICAL_DATA, [0x00], true).catch(() => this.endSync('write failed'));
     this.armIdle();
   }

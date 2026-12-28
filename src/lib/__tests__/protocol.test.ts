@@ -159,6 +159,27 @@ describe('backfiller safe-trim', () => {
     expect(acks).toEqual([1]);
   });
 
+  test('a restarted offload never acks the chunk it cut short', async () => {
+    const saved: StreamBatch[] = [];
+    const acks: number[] = [];
+    const bf = new Backfiller({ persist: async (b) => void saved.push(b), ack: async (d) => void acks.push(d[0]) });
+    bf.begin();
+    await bf.ingest({ kind: 'metadata', meta: 1 });
+    await bf.ingest(hist(100, 60));
+    bf.restart();
+    await bf.ingest(hist(101, 61)); // left over from the old stream
+    await bf.ingest(end(1));
+    expect(acks).toEqual([]);
+    expect(bf.active).toBe(true);
+    await bf.ingest({ kind: 'metadata', meta: 1 });
+    await bf.ingest(hist(100, 60));
+    await bf.ingest(hist(101, 61));
+    await bf.ingest(end(2));
+    expect(acks).toEqual([2]);
+    expect(saved).toHaveLength(1);
+    expect(bf.records).toBe(2);
+  });
+
   test('never acks when persistence fails', async () => {
     const acks: number[] = [];
     const bf = new Backfiller({
