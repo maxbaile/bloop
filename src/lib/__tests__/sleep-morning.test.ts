@@ -215,6 +215,13 @@ describe('a raised sleeping HR is not lying awake', () => {
     expect(trimAwakeEdges(ep, { a: 0, b: ep.length }).a).toBe(160);
   });
 
+  test('a long evening before getting up does not trim the still stretch after it', () => {
+    const evening = Array.from({ length: 24 }, () => block(90, 0.8));
+    const inBed = Array.from({ length: 20 }, () => block(80));
+    const ep = epochs([...evening, block(95, 0.3), ...inBed, ...usual]);
+    expect(trimAwakeEdges(ep, { a: 0, b: ep.length }).a).toBe(250);
+  });
+
   test('a short motionless awake stretch is trimmed as before', () => {
     const ep = epochs([...Array.from({ length: 6 }, () => block(85)), ...usual]);
     expect(trimAwakeEdges(ep, { a: 0, b: ep.length }).a).toBe(60);
