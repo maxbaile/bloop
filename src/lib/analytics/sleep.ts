@@ -38,6 +38,7 @@ const AWAKE_SHARE = 0.75; // share of awake blocks in a trimmed edge stretch
 const MAX_STILL_AWAKE = 12; // edge blocks (1 h): a longer, motionless "awake" stretch is sleep at a raised HR
 const MOTIONLESS = 0.95; // block share of still seconds that rules out lying awake (phone, fidgeting)
 const STILL_SHARE = 0.6; // share of motionless blocks that makes a long edge stretch sleep
+const UP_STILL = 0.5; // block share of still seconds under which the wearer was up and about
 const MIN_NAP = 20; // min
 const JOLT_G = 0.05; // g in one second: a limb moved (breathing at the wrist stays under 0.03)
 const WAKE_JOLTS = 12; // s of it in an epoch, with
@@ -659,10 +660,20 @@ const motionless = (ep: Epoch[], s: number) => {
   return v.length > 0 && mean(v)! >= MOTIONLESS;
 };
 
+/** Start of the last block of [lo, hi) spent up and about, walking back from `hi`; null without one. */
+function lastUpBlock(ep: Epoch[], lo: number, hi: number): number | null {
+  for (let s = hi - EDGE_BLOCK; s >= lo; s -= EDGE_BLOCK) {
+    const v = valid(ep.slice(s, s + EDGE_BLOCK).map((e) => e.still));
+    if (v.length && mean(v)! < UP_STILL) return s;
+  }
+  return null;
+}
+
 /**
  * Where the night starts (head) or ends (tail) once the trimmed stretch [lo, hi) is weighed: it stays
  * trimmed up to MAX_STILL_AWAKE blocks or when mostly moving; otherwise only its moving blocks at
- * the outer edge are, and the night resumes at the first motionless one.
+ * the outer edge are, and the night resumes at the first motionless one. A head stretch that fails that
+ * test may start with a long evening on the sofa: it is weighed again from the last block up and about.
  */
 function keepStillSleep(ep: Epoch[], lo: number, hi: number, edge: 'head' | 'tail'): number {
   const trimmed = edge === 'head' ? hi : lo;
@@ -671,6 +682,9 @@ function keepStillSleep(ep: Epoch[], lo: number, hi: number, edge: 'head' | 'tai
   // Block starts from the outer edge inwards.
   const starts = Array.from({ length: blocks }, (_, k) => (edge === 'head' ? lo + k * EDGE_BLOCK : hi - (k + 1) * EDGE_BLOCK));
   const still = starts.filter((s) => motionless(ep, s));
-  if (still.length < STILL_SHARE * blocks) return trimmed;
+  if (still.length < STILL_SHARE * blocks) {
+    const up = edge === 'head' ? lastUpBlock(ep, lo, hi) : null;
+    return up === null ? trimmed : keepStillSleep(ep, up + EDGE_BLOCK, hi, edge);
+  }
   return edge === 'head' ? still[0] : still[0] + EDGE_BLOCK;
 }
